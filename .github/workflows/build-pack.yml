@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a  # v2.22.4
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: audit
 
@@ -70,7 +70,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Setup Node (for npx bmad-method)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
         with:
           node-version: '26'
 
@@ -83,7 +83,7 @@ jobs:
 
       - name: Install cosign
         if: inputs.sign || github.ref_type == 'tag'
-        uses: step-security/cosign-installer@7d5ca7d0ecba292387fa6f81cde2c05e53a2a6d7 # v4.1.2
+        uses: step-security/cosign-installer@7eabe06ab43b288a5a840b4df320caecc0e3d597 # v4.1.4
         with:
           cosign-release: 'v2.4.1'
 
@@ -175,7 +175,7 @@ jobs:
 
       - name: Create GitHub Release
         if: inputs.publish || github.ref_type == 'tag'
-        uses: step-security/action-gh-release@44319d37c8b7966bf07f89f0cbf63408141446df # v3.0.3
+        uses: step-security/action-gh-release@0d477afe18289937f4ac480efd014aac0c3fadb8 # v3.0.5
         with:
           name: ${{ steps.params.outputs.release_name }}
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || steps.params.outputs.release_tag }}
