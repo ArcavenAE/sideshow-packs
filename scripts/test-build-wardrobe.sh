@@ -65,7 +65,7 @@ PACK
 
 # 1. The workflow routes a wardrobe tag and dispatch to the wardrobe build.
 wf="$(cat "${WF}")"
-check "T1b dispatch pack options include wardrobe" "options: [bmad, vsdd-factory, wardrobe]" "${wf}"
+check "T1b dispatch pack options include wardrobe" "options: [bmad, vsdd-factory, wardrobe, testpack]" "${wf}"
 check "T1c build step has a wardrobe arm" "bash scripts/build-wardrobe.sh" "${wf}"
 
 # 2. A fixture build emits the tarball and its sidecars.

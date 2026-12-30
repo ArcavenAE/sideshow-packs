@@ -87,6 +87,22 @@ refuses "a run started by the intake is refused" 'by hand' ACTOR='github-actions
 refuses "an unnamed actor is refused" 'by hand' ACTOR=
 refuses "another event is refused" 'by hand' EVENT=schedule
 
+refuses_dir() { # name pattern dir
+    if ! sign "$3" "$DIR/r7.out" && grep -q "$2" "$DIR/r7.out" && signed_nothing; then ok "$1"; else bad "$1" "$DIR/r7.out"; fi
+}
+
+echo "=== R7: the archive must be a testpack, whatever the pack input says ==="
+fixture "$DIR/r7"
+mv "$DIR/r7/testpack-0.0.1-arcaven.tar.gz" "$DIR/r7/bmad-7.3.0-arcaven.tar.gz"
+H="$(hashes "$DIR/r7")"
+refuses_dir "R7 another pack's archive" 'not a testpack archive' "$DIR/r7"
+
+echo "=== R8: a listed file that is gone is refused ==="
+fixture "$DIR/r8"
+H="$(hashes "$DIR/r8")"
+mv "$DIR/r8/exec-manifest.txt" "$DIR/r8.gone"
+refuses_dir "R8 missing file" 'missing: exec-manifest.txt' "$DIR/r8"
+
 echo "=== R5: publish refuses every pack ==="
 fixture "$DIR/r5"
 H="$(hashes "$DIR/r5")"
