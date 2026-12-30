@@ -380,5 +380,16 @@ check_eq "T5m another version is refused: exit code" "1" "${rc}"
 check "T5n the refusal names the version the patch is for" "7.3.0" "${log}"
 check_eq "T5o no tarball for the other version" "no" "$(exists "${OUT}/bmad-7.4.0-arcaven.tar.gz")"
 
+# The patch file itself names upstream's file and version, and says why.
+header="$(python3 -I -c 'import ast,sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' \
+    "${SD}/patch-party-stale-scripts.py" 2>/dev/null)"
+check "T5p the patch file names upstream's file" "skills/core-tools/${party}" "${header}"
+check "T5q the patch file names upstream's version" "v7.3.0" "${header}"
+check "T5r the patch file says why" "roster.py" "${header}"
+
+build noparty "$B" "$T"
+check "T5s a 7.3.0 tree with no party mode says the patch was not applied, and why" \
+    "party-mode-stale-scripts not applied: no bmad-party-mode skill" "${log}"
+
 echo "${pass} passed, ${fail} failed"
 [[ "${fail}" -eq 0 ]]
