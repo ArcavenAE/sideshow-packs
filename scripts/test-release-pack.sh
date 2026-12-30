@@ -209,6 +209,45 @@ refused_entry absolute 'outside the target'
 refused_entry many 'too many entries' UNPACK_MAX_ENTRIES=4
 refused_entry large 'too large' UNPACK_MAX_BYTES=1024
 
+echo "=== R12: an archive not accounted for to the last byte is refused ==="
+# broken <out> <kind>: a .tar or .tar.gz with a first file and then <kind>
+broken() {
+    python3 -I - "$1" "$2" <<'PY'
+import gzip, io, sys, tarfile
+out, kind = sys.argv[1], sys.argv[2]
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
+    for name, size in (("first.txt", 2048), ("second.txt", 4)):
+        m = tarfile.TarInfo(name)
+        m.size = size
+        if kind == "metadata" and name == "second.txt":
+            m.pax_headers = {"comment": "x" * 65536}
+        t.addfile(m, io.BytesIO(b"x" * size))
+data = bytearray(buf.getvalue())
+second = 512 + 2048  # header and data of the first file
+if kind == "damaged":
+    data[second + 148:second + 154] = b"000000"
+elif kind == "short_size":
+    # the first header says 512 bytes, the data is 2048
+    data[124:136] = b"%011o\0" % 512
+    data[148:156] = b" " * 8
+    data[148:156] = b"%06o\0 " % sum(data[:512])
+with open(out, "wb") as f:
+    f.write(gzip.compress(bytes(data)) if out.endswith(".gz") else data)
+PY
+}
+for suffix in tar tar.gz; do
+    for case in "damaged:after the last entry" "short_size:after the last entry" "metadata:too large"; do
+        kind="${case%%:*}"
+        d="$DIR/r12-$kind-$suffix"
+        broken "$d.$suffix" "$kind"
+        if ! env UNPACK_MAX_BYTES=32768 bash "$SD/unpack-pack.sh" "$d.$suffix" "$d" > "$DIR/r12.out" 2>&1 \
+            && grep -q "${case#*:}" "$DIR/r12.out" && [[ ! -e "$d/first.txt" ]]; then
+            ok "R12 $kind .$suffix refused with nothing unpacked"
+        else bad "R12 $kind .$suffix is not refused" "$DIR/r12.out"; fi
+    done
+done
+
 echo
 echo "passed=$PASS failed=$FAIL"
 [[ "$FAIL" == 0 ]]

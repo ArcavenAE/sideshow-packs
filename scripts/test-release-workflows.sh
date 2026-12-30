@@ -285,6 +285,26 @@ planted ignored_hash '(.jobs.test.steps[] | select(.name == "Compare the hashes"
 planted chmod_first '(.jobs.check.steps) += [{"run": "wget -qO /tmp/t https://example.invalid/t\nchmod +x /tmp/t\necho \"0000000000000000000000000000000000000000000000000000000000000000  /tmp/t\" | sha256sum -c"}]' 'not checked before it is used'
 planted intake_chmod_first '.jobs.intake.steps += [{"run": "wget -qO /tmp/t https://example.invalid/t\n/tmp/t\nsha256sum -c sums"}]' 'not checked before it is used' upstream-intake.yml
 planted containers_allowed 'del(.jobs.build.steps[0].with."disable-sudo-and-containers")' 'containers are not disabled'
+planted test_compare_continues '(.jobs.test.steps[] | select(.name == "Compare the hashes"))."continue-on-error" = true' 'test: the job differs'
+planted test_unpack_skipped '(.jobs.test.steps[] | select(.name == "Unpack the archive")).if = "false"' 'test: the job differs'
+planted unpack_ignored '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run += " || true"' 'test: the job differs'
+planted verify_ignored '(.jobs.test.steps[] | select(.name == "Compare the hashes")).run += "; true"' 'test: the job differs'
+planted check_runs_build '.jobs.check.steps += [{"run": "bash scripts/build-testpack.sh"}]' 'check: the job differs'
+planted build_set_e '(.jobs.build.steps[] | select(.name == "Install yq")).run |= "set +e\n" + .' 'exit on error is turned off'
+planted intake_set_e '(.jobs.intake.steps[] | select(.name == "Install yq")).run |= "set +e\n" + .' 'exit on error is turned off' upstream-intake.yml
+planted intake_tests_errexit '(.jobs.test.steps[] | select(.name == "Install yq")).run |= "set +o errexit\n" + .' 'exit on error is turned off' intake-tests.yml
+new_workflow() { # name yaml expected-text
+    local d="$DIR/$1"
+    mkdir -p "$d"
+    cp "$ROOT"/.github/workflows/*.yml "$d/"
+    printf '%s\n' "$2" > "$d/added.yml"
+    out="$(problems "$d")"
+    if grep -qF -- "$3" <<<"$out"; then ok "W2 $1"; else bad "W2 $1 not reported" "$out"; fi
+}
+new_workflow new_signer '{"on": "push", "permissions": {"id-token": "write"}, "jobs": {"a": {"steps": []}}}' 'added.yml workflow id-token'
+new_workflow new_job_writer '{"on": "push", "permissions": {}, "jobs": {"a": {"permissions": {"contents": "write"}, "steps": []}}}' 'added.yml a contents'
+new_workflow new_write_all '{"on": "push", "permissions": "write-all", "jobs": {"a": {"steps": []}}}' 'added.yml workflow: asks for write-all'
+new_workflow new_default_rights '{"on": "push", "jobs": {"a": {"steps": []}}}' 'added.yml a: no permissions are set'
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
 planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
