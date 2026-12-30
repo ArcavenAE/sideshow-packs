@@ -7,10 +7,8 @@ Upstream version: v7.3.0 (bmad-code-org/BMAD-METHOD)
 Why: party mode reads the cast with the project's own `_bmad/scripts` when that
 folder exists. A bmad 6.x copy of it has no roster.py, so party mode falls back
 to the old settings and returns no guests and no rooms, and reports nothing.
-The patch prints a warning that says so and names `bmad setup`. When the folder
-is reached through a link, setup would write into what the link points at, so
-the warning says to replace the link first. It changes nothing else: what party
-mode returns is the same.
+The patch prints a warning that says so and names `bmad setup`, and returns the
+same text in roster_problems, the list of reasons an agent or room is missing.
 
 The patch applies to v7.3.0 only. Any other version stops the build, so that
 someone reads the new upstream file and drops or updates this step. The build
@@ -34,23 +32,30 @@ TARGET = SKILL_DIR / "scripts" / "resolve_party.py"
 MARKER = f"sideshow-packs patch {PATCH_ID}"
 NAME = "patch-party-stale-scripts"
 
-OLD = (
-    "    scripts = _scripts_dir(project_root, skill_root)\n"
-    "    data = _run_json(\n"
-)
-NEW = (
-    "    scripts = _scripts_dir(project_root, skill_root)\n"
-    f"    # {MARKER}: say why the cast is missing.\n"
-    '    if scripts == project_root / "_bmad" / "scripts" and scripts.is_dir() '
-    'and not (scripts / "roster.py").is_file():\n'
-    '        fix = "Run bmad setup to refresh this project\'s scripts."\n'
-    "        if scripts.resolve() != scripts:\n"
-    '            fix = "Replace the link with a real folder first, then run bmad setup, or it writes into what the link points at."\n'
-    "        _warn(\n"
-    '            f"{scripts} has no roster.py, so the installed cast and rooms are "\n'
-    '            f"missing from party mode. {fix}"\n'
-    "        )\n"
-    "    data = _run_json(\n"
+# (upstream lines, patched lines). Each upstream block must be found exactly once.
+EDITS = (
+    (
+        "    scripts = _scripts_dir(project_root, skill_root)\n"
+        "    data = _run_json(\n",
+        "    scripts = _scripts_dir(project_root, skill_root)\n"
+        f"    # {MARKER}: say why the cast is missing.\n"
+        "    stale = []\n"
+        '    if scripts == project_root / "_bmad" / "scripts" and scripts.is_dir() '
+        'and not (scripts / "roster.py").is_file():\n'
+        "        stale = [\n"
+        '            f"{scripts} has no roster.py, so party mode has no guests and no built-in "\n'
+        '            "rooms; only agents from the old settings can still show. Run bmad setup "\n'
+        '            "to refresh this project\'s scripts."\n'
+        "        ]\n"
+        "        _warn(stale[0])\n"
+        "    data = _run_json(\n",
+    ),
+    (
+        "        return {}, {}, [], False, []\n"
+        '    return data.get("agents", {}) or {}, {}, [], True, []\n',
+        "        return {}, {}, [], False, stale\n"
+        '    return data.get("agents", {}) or {}, {}, [], True, stale\n',
+    ),
 )
 
 REASON = (
@@ -92,12 +97,14 @@ def main() -> int:
     text = original.decode("utf-8")
     if MARKER in text:
         return fail(f"{TARGET.as_posix()} already carries the patch")
-    if text.count(OLD) != 1:
-        return fail(
-            f"expected upstream lines found {text.count(OLD)} time(s) in "
-            f"{TARGET.as_posix()}, want exactly 1"
-        )
-    patched = text.replace(OLD, NEW).encode("utf-8")
+    for old, new in EDITS:
+        if text.count(old) != 1:
+            return fail(
+                f"expected upstream lines found {text.count(old)} time(s) in "
+                f"{TARGET.as_posix()}, want exactly 1"
+            )
+        text = text.replace(old, new)
+    patched = text.encode("utf-8")
     target.write_bytes(patched)
 
     record = [{
