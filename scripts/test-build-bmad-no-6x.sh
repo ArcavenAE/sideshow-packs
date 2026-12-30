@@ -64,6 +64,7 @@ done
 refused "a 6.x prerelease is refused" "$six" BMAD_VERSION=6.13.0-next.1 ALLOW_UNSUPPORTED=1
 refused "a trailing newline is refused" "$exact" $'BMAD_VERSION=7.3.0\n' ALLOW_UNSUPPORTED=1
 refused "a trailing space is refused" "$exact" "BMAD_VERSION=7.3.0 " ALLOW_UNSUPPORTED=1
+refused "a + suffix is refused" "$exact" BMAD_VERSION=7.3.0+1 ALLOW_UNSUPPORTED=1
 for bad in 7.0.0-01 7.0.0-.. 7.0.0-beta..1; do
     refused "${bad} is refused" "$exact" "BMAD_VERSION=${bad}" ALLOW_UNSUPPORTED=1
 done
