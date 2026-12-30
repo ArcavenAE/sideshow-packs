@@ -79,7 +79,7 @@ added later via `aae-orc-<TBD>`.
 Requires: `git`, `jq`, `yq`, `python3` 3.11 or newer, `bash`.
 
 ```sh
-BMAD_VERSION=7.3.0 scripts/build-bmad-skills.sh
+BMAD_VERSION=7.3.0 bash scripts/build-bmad-skills.sh
 ls artifacts/
 ```
 
