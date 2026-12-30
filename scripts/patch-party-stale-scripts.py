@@ -5,8 +5,9 @@ Upstream file: skills/core-tools/bmad-party-mode/scripts/resolve_party.py
 Upstream version: v7.3.0 (bmad-code-org/BMAD-METHOD)
 
 Why: party mode reads the cast with the project's own `_bmad/scripts` when that
-folder exists. A bmad 6.x copy of it has no roster.py, so party mode falls back
-to the old settings and returns no guests and no rooms, and reports nothing.
+folder exists. A bmad 6.x copy of it has no roster.py, so party mode cannot read
+the installed skills: their guests and rooms are missing, some agents may be too,
+and it reports nothing.
 The patch prints a warning that says so and names `bmad setup`, and returns the
 same text in roster_problems, the list of reasons an agent or room is missing.
 
@@ -43,9 +44,9 @@ EDITS = (
         '    if scripts == project_root / "_bmad" / "scripts" and scripts.is_dir() '
         'and not (scripts / "roster.py").is_file():\n'
         "        stale = [\n"
-        '            f"{scripts} has no roster.py, so party mode has no guests and no built-in "\n'
-        '            "rooms; only agents from the old settings can still show. Run bmad setup "\n'
-        '            "to refresh this project\'s scripts."\n'
+        '            f"{scripts} has no roster.py, so party mode could not read the installed "\n'
+        '            "skills: their guests and rooms are missing, and some agents may be too. "\n'
+        '            "Run bmad setup to refresh this project\'s scripts."\n'
         "        ]\n"
         "        _warn(stale[0])\n"
         "    data = _run_json(\n",
@@ -59,8 +60,9 @@ EDITS = (
 )
 
 REASON = (
-    "a project whose _bmad/scripts has no roster.py gets no installed cast and no "
-    "rooms from party mode, with no message; party mode now warns and names bmad setup"
+    "in a project whose _bmad/scripts has no roster.py, party mode could not read the "
+    "installed skills, so their guests and rooms were missing, and some agents could "
+    "be too, with no message; party mode now warns and names bmad setup"
 )
 
 
