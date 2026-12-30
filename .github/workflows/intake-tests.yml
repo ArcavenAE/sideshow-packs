@@ -76,3 +76,6 @@ jobs:
 
       - name: Run bmad 7.x capture tests
         run: bash scripts/test-build-bmad-skills.sh
+
+      - name: Run bmad no-6.x tests
+        run: bash scripts/test-build-bmad-no-6x.sh
