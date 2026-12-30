@@ -9,6 +9,7 @@ on:
       - 'scripts/**'
       - '.github/workflows/upstream-intake.yml'
       - '.github/workflows/intake-tests.yml'
+      - 'registry/bmad-pack-support.yaml'
   workflow_dispatch:
 
 permissions:

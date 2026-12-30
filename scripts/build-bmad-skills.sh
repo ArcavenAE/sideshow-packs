@@ -48,6 +48,11 @@ entry() { # yq expression relative to this version's direct_tree entry
 }
 BMAD_COMMIT="$(entry '.upstream_commit // ""')"
 CONTENT_ROOT="$(entry '.content_root')"
+# A missing or misspelled list would read as empty and drop modules silently.
+[[ "$(entry '.modules | tag')" == "!!seq" && "$(entry '.modules | length')" != "0" ]] \
+    || die "the register entry for ${VERSION} has no modules list"
+[[ "$(entry '.external | tag')" == "!!seq" ]] \
+    || die "the register entry for ${VERSION} has no external list (write external: [] for none)"
 MODULES="$(entry '.modules[]')"
 [[ -n "${BMAD_COMMIT}" ]] || die "the register has no upstream_commit for ${VERSION}"
 
@@ -147,8 +152,19 @@ capture_module() {
 }
 
 license() { # <clone> <name in pack>: MIT notices travel with the copies
+    local meta mode dest="${STAGE}/$2"
     [[ -f "$1/LICENSE" && ! -L "$1/LICENSE" ]] || die "upstream LICENSE missing in $1"
-    cp "$1/LICENSE" "${STAGE}/$2"
+    meta="$(git -C "$1" ls-tree HEAD -- LICENSE)"
+    meta="${meta%%$'\t'*}" # "<mode> blob <sha>"
+    mode="${meta%% *}"
+    case "${mode}" in
+        100644|100755) ;;
+        *) die "upstream LICENSE is not a file at the tag in $1" ;;
+    esac
+    cp "$1/LICENSE" "${dest}"
+    [[ "$(git -C "$1" hash-object --no-filters "${dest}")" == "${meta##* }" ]] \
+        || die "a captured file differs from the tag: $2"
+    if [[ "${mode}" == "100755" ]]; then chmod 755 "${dest}"; else chmod 644 "${dest}"; fi
 }
 
 override_json() { # <src used> <canonical>
@@ -163,7 +179,7 @@ license "${WORK}/bmad" LICENSE
 
 # External modules: their own repo, tag and pin.
 EXTERNAL_JSON="[]"
-EXTERNAL_COUNT="$(entry '.external // [] | length')"
+EXTERNAL_COUNT="$(entry '.external | length')"
 for ((i = 0; i < EXTERNAL_COUNT; i++)); do
     module="$(entry ".external[$i].module")"
     repo="$(entry ".external[$i].repo")"
