@@ -157,7 +157,7 @@ def add(t, name, type_=tarfile.REGTYPE, data=b"x", link=""):
     m.type, m.linkname, m.mode = type_, link, 0o755
     m.size = len(data) if type_ == tarfile.REGTYPE else 0
     t.addfile(m, io.BytesIO(data) if type_ == tarfile.REGTYPE else None)
-with tarfile.open(out, "w:gz") as t:
+with tarfile.open(out, "w" if out.endswith(".tar") else "w:gz") as t:
     add(t, "./", tarfile.DIRTYPE)
     add(t, "./p/hello.sh")
     if kind == "symlink":
@@ -191,6 +191,16 @@ refused_entry() { # kind pattern, env assignments
         ok "R11 $kind refused with nothing unpacked"
     else bad "R11 $kind is not refused" "$DIR/r11.out"; fi
 }
+# the check job unpacks the build's uncompressed pack.tar
+mk "$DIR/r11-plain.tar" good
+if unpack "$DIR/r11-plain.tar" "$DIR/r11-plain" && [[ -x "$DIR/r11-plain/p/hello.sh" ]]; then
+    ok "R11 an uncompressed tar unpacks"
+else bad "R11 an uncompressed tar does not unpack" "$DIR/r11.out"; fi
+mk "$DIR/r11-plainlink.tar" symlink
+if ! unpack "$DIR/r11-plainlink.tar" "$DIR/r11-plainlink" && grep -q 'not a plain file or folder' "$DIR/r11.out" \
+    && [[ ! -e "$DIR/r11-plainlink/p/hello.sh" ]]; then
+    ok "R11 a link in an uncompressed tar is refused"
+else bad "R11 a link in an uncompressed tar is not refused" "$DIR/r11.out"; fi
 refused_entry symlink 'not a plain file or folder'
 refused_entry hardlink 'not a plain file or folder'
 refused_entry fifo 'not a plain file or folder'
