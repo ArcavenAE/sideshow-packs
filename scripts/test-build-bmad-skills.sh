@@ -321,7 +321,7 @@ def load_roster(project_root, skill_root):
     return data
 
 
-load_roster(Path(sys.argv[1]), Path(sys.argv[2]))
+load_roster(Path(sys.argv[1]).resolve(), Path(sys.argv[2]))
 PY
 }
 sha_in() {
@@ -364,6 +364,17 @@ P0="${DIR}/proj-none"; mkdir -p "${P0}"
 check_eq "T5j no _bmad/scripts: no warning" "" "$(run_party "${P0}")"
 mkdir -p "${PS}/bmad/scripts"
 check_eq "T5k no _bmad/scripts, a sibling copy without roster.py: no warning" "" "$(run_party "${P0}")"
+
+# Scripts reached through a link: setup would write into what it points at.
+mkdir -p "${DIR}/elsewhere/scripts"
+PL="${DIR}/proj-ln-scripts"; mkdir -p "${PL}/_bmad"; ln -s "${DIR}/elsewhere/scripts" "${PL}/_bmad/scripts"
+PB="${DIR}/proj-ln-bmad"; mkdir -p "${PB}"; ln -s "${DIR}/elsewhere" "${PB}/_bmad"
+first='Replace the link with a real folder first, then run bmad setup'
+check "T5t a link at _bmad/scripts: replace it first" "${first}" "$(run_party "${PL}")"
+check "T5u a link at _bmad: replace it first" "${first}" "$(run_party "${PB}")"
+out="$(run_party "${P6}")"
+check_eq "T5v a real folder: warns and mentions no link" "1:0" \
+    "$(grep -c '^warning: ' <<<"${out}"):$(grep -ci 'the link' <<<"${out}")"
 
 BM="${DIR}/bmad-moved"; make_party "$BM" moved; commit_tag "$BM" v7.3.0
 build moved "$BM" "$T"
