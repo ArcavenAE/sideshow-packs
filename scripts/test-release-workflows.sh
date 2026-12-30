@@ -244,7 +244,7 @@ echo "=== W2: a planted fault is reported ==="
 planted() { # name yq-expression expected-text [workflow file]
     local d="$DIR/$1" wf="${4:-release-pack.yml}"
     mkdir -p "$d"
-    cp "$ROOT"/.github/workflows/*.yml "$d/"
+    cp "$ROOT"/.github/workflows/* "$d/"
     if [[ ! -f "$d/release-pack.yml" ]]; then bad "W2 $1 (no release-pack.yml to plant in)"; return; fi
     yq -i "$2" "$d/$wf"
     out="$(problems "$d")"
@@ -293,11 +293,11 @@ planted check_runs_build '.jobs.check.steps += [{"run": "bash scripts/build-test
 planted build_set_e '(.jobs.build.steps[] | select(.name == "Install yq")).run |= "set +e\n" + .' 'exit on error is turned off'
 planted intake_set_e '(.jobs.intake.steps[] | select(.name == "Install yq")).run |= "set +e\n" + .' 'exit on error is turned off' upstream-intake.yml
 planted intake_tests_errexit '(.jobs.test.steps[] | select(.name == "Install yq")).run |= "set +o errexit\n" + .' 'exit on error is turned off' intake-tests.yml
-new_workflow() { # name yaml expected-text
+new_workflow() { # name yaml expected-text [file name]
     local d="$DIR/$1"
     mkdir -p "$d"
-    cp "$ROOT"/.github/workflows/*.yml "$d/"
-    printf '%s\n' "$2" > "$d/added.yml"
+    cp "$ROOT"/.github/workflows/* "$d/"
+    printf '%s\n' "$2" > "$d/${4:-added.yml}"
     out="$(problems "$d")"
     if grep -qF -- "$3" <<<"$out"; then ok "W2 $1"; else bad "W2 $1 not reported" "$out"; fi
 }
@@ -305,6 +305,7 @@ new_workflow new_signer '{"on": "push", "permissions": {"id-token": "write"}, "j
 new_workflow new_job_writer '{"on": "push", "permissions": {}, "jobs": {"a": {"permissions": {"contents": "write"}, "steps": []}}}' 'added.yml a contents'
 new_workflow new_write_all '{"on": "push", "permissions": "write-all", "jobs": {"a": {"steps": []}}}' 'added.yml workflow: asks for write-all'
 new_workflow new_default_rights '{"on": "push", "jobs": {"a": {"steps": []}}}' 'added.yml a: no permissions are set'
+new_workflow new_yaml_signer '{"on": "push", "permissions": {"id-token": "write"}, "jobs": {"a": {"steps": []}}}' 'added.yaml workflow id-token' added.yaml
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
 planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
