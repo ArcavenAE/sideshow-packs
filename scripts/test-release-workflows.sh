@@ -12,10 +12,119 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIR="$(mktemp -d -t release-wf-XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT
 
-# The sign and publish jobs, written out. They hold the permissions that matter,
-# so any change to them (a step, its order, action, script, env source, or a
+# The check, test, sign and publish jobs, written out. They decide what gets
+# signed, so any change to them (a step, its order, action, script, env source, or a
 # condition on it) has to be made here too.
 cat > "$DIR/expected.yml" <<'YML'
+check:
+  needs: build
+  runs-on: ubuntu-latest
+  timeout-minutes: 10
+  permissions:
+    contents: read
+  outputs:
+    hashes: ${{ steps.record.outputs.hashes }}
+  steps:
+    - name: Harden runner
+      uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c
+      with:
+        egress-policy: audit
+    - name: Require main
+      id: require-main
+      env:
+        REF: ${{ github.ref }}
+      run: |
+        if [[ "${REF}" != "refs/heads/main" ]]; then
+          echo "this workflow runs only from refs/heads/main, not ${REF}" >&2
+          exit 1
+        fi
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Download the build
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: build
+        path: ${{ runner.temp }}/build
+    - name: Record the hashes
+      id: record
+      env:
+        PACK: ${{ inputs.pack }}
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+        BUILD_DIR: ${{ runner.temp }}/build
+        CHECKED_DIR: ${{ runner.temp }}/checked
+      run: |
+        set -euo pipefail
+        unpacked="${RUNNER_TEMP}/unpacked"
+        mkdir -p "${unpacked}" "${CHECKED_DIR}"
+        bash scripts/unpack-pack.sh "${BUILD_DIR}/pack.tar" "${unpacked}"
+        # only the files a release holds go on; anything else the build left stays behind
+        for f in "${unpacked}"/*-arcaven.tar.gz "${unpacked}/file-manifest.csv" "${unpacked}/exec-manifest.txt" \
+            "${unpacked}/install.meta.json" "${unpacked}/install.meta.yaml"; do
+          [[ -f "${f}" && ! -L "${f}" ]] || { echo "missing from the build: $(basename "${f}")" >&2; exit 1; }
+          cp "${f}" "${CHECKED_DIR}/"
+        done
+        if [[ "${PACK}" == "bmad" && -n "${EXPECTED_SHA}" ]]; then
+          got="$(jq -r '.upstream.commit_sha' "${CHECKED_DIR}/install.meta.json")"
+          [[ "${got}" == "${EXPECTED_SHA}" ]] || { echo "built from ${got}, expected ${EXPECTED_SHA}" >&2; exit 1; }
+        fi
+        cp "${CHECKED_DIR}/install.meta.json" "${CHECKED_DIR}/provenance.json"
+        hashes="$(bash scripts/release-hashes.sh record "${CHECKED_DIR}")"
+        {
+          echo "hashes<<END_OF_HASHES"
+          echo "${hashes}"
+          echo "END_OF_HASHES"
+        } >> "${GITHUB_OUTPUT}"
+    - name: Upload the checked files
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: checked
+        path: ${{ runner.temp }}/checked
+        if-no-files-found: error
+test:
+  needs: check
+  strategy:
+    matrix:
+      os: [ubuntu-latest, macos-latest]
+  runs-on: ${{ matrix.os }}
+  timeout-minutes: 10
+  permissions:
+    contents: read
+  steps:
+    - name: Harden runner
+      uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c
+      with:
+        egress-policy: audit
+    - name: Require main
+      id: require-main
+      env:
+        REF: ${{ github.ref }}
+      run: |
+        if [[ "${REF}" != "refs/heads/main" ]]; then
+          echo "this workflow runs only from refs/heads/main, not ${REF}" >&2
+          exit 1
+        fi
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ github.sha }}
+        persist-credentials: false
+    - name: Download the checked files
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      with:
+        name: checked
+        path: ${{ runner.temp }}/checked
+    - name: Compare the hashes
+      env:
+        PACK_HASHES: ${{ needs.check.outputs.hashes }}
+        PACK_DIR: ${{ runner.temp }}/checked
+      run: bash scripts/release-hashes.sh verify "${PACK_DIR}"
+    - name: Unpack the archive
+      env:
+        PACK_DIR: ${{ runner.temp }}/checked
+      run: bash scripts/unpack-pack.sh "${PACK_DIR}"/*-arcaven.tar.gz "${RUNNER_TEMP}/try"
 sign:
   needs: [check, test]
   if: inputs.sign
@@ -192,7 +301,7 @@ problems() { # workflow-dir
                      "test download-artifact checked", "sign download-artifact checked", "sign upload-artifact signed",
                      "publish download-artifact checked"] | sort)
            then "artifact names differ from the list" else empty end),
-        (["sign", "publish"][] as $n | select(.jobs[$n] != $expected[0][$n]) | "\($n): the job differs from the written list"),
+        (["check", "test", "sign", "publish"][] as $n | select(.jobs[$n] != $expected[0][$n]) | "\($n): the job differs from the written list"),
         (["check", "test"][] as $n | .jobs[$n] // {} | runs
          | (if test("unpack-pack\\.sh") | not then "\($n): does not unpack with unpack-pack.sh" else empty end),
            (if test("(^|[^a-z])tar [^\n]*-[a-zA-Z]*x") then "\($n): unpacks with tar directly" else empty end)),
@@ -228,6 +337,36 @@ problems() { # workflow-dir
                          or ($next | contains("  " + $d + "\" |") | not))
                 | "\($f) \($n): a download is not checked before it is used"))' \
           || echo "$(basename "$f"): the step rules could not be evaluated"
+        yq -o json '.' "$f" | jq -r --arg f "$(basename "$f")" '
+          .jobs | to_entries[] | .key as $n | .value.steps[]
+          | select((.run // "") | test("set[ \t]+(\\+[a-z]*e|\\+o[ \t]+errexit)"))
+          | "\($f) \($n): exit on error is turned off"' \
+          || echo "$(basename "$f"): the step rules could not be evaluated"
+    done
+
+    # Signing and write rights: every workflow file is read, and only these hold any.
+    local allowed="release-pack.yml sign attestations
+release-pack.yml sign id-token
+release-pack.yml publish contents
+upstream-intake.yml workflow actions
+upstream-intake.yml workflow contents
+upstream-intake.yml workflow issues
+reattest-release.yml workflow contents
+reattest-release.yml workflow id-token"
+    for f in "$wd"/*.yml "$wd"/*.yaml; do
+        [[ -f "$f" ]] || continue
+        yq -o json '.' "$f" | jq -r --arg f "$(basename "$f")" --arg allowed "$allowed" '
+          ($allowed | split("\n")) as $ok
+          | (has("permissions")) as $top
+          | ((if $top then [{where: "workflow", p: .permissions}] else [] end)
+             + [.jobs | to_entries[] | select(.value | has("permissions")) | {where: .key, p: .value.permissions}]) as $all
+          | ($all[] | .where as $w
+             | if (.p | type) == "string" then (select(.p != "read-all") | "\($f) \($w): asks for \(.p)")
+               else (.p | to_entries[] | select(.value == "write") | "\($f) \($w) \(.key)"
+                     | . as $right | select($ok | index($right) == null) | "not on the list of write rights: \($right)") end),
+            (select($top | not) | .jobs | to_entries[] | select(.value | has("permissions") | not)
+             | "\($f) \(.key): no permissions are set")' \
+          || echo "$(basename "$f"): the rights could not be read"
     done
 }
 
