@@ -363,8 +363,15 @@ run_party() {
 P6="${DIR}/proj-6x"; mkdir -p "${P6}/_bmad/scripts"
 out="$(run_party "${P6}")"
 check "T5e scripts without roster.py: warns" "warning: " "${out}"
-check "T5f the warning says what is missing" "no guests and no built-in rooms" "${out}"
-check "T5f2 the warning says old agents can still show" "agents from the old settings can still show" "${out}"
+check "T5f the warning says what is missing" \
+    "has no roster.py, so party mode could not read the installed skills: their guests and rooms are missing, and some agents may be too. Run bmad setup to refresh this project's scripts." "${out}"
+# Rooms from customize.toml still work with old scripts, so these claims are false.
+overclaim='no built-in rooms|no rooms|only|no installed cast'
+check_eq "T5f2 the warning makes no claim that is false" "0" \
+    "$(grep '^warning: ' <<<"${out}" | sed 's/^.* has no roster\.py/has no roster.py/' | grep -ciE "${overclaim}")"
+reason="$(yq -r '.patches[0].reason' "${meta}" 2>/dev/null)"
+check "T5f3 the recorded reason says what is missing" "guests and rooms" "${reason}"
+check_eq "T5f4 the recorded reason makes no claim that is false" "0" "$(grep -ciE "${overclaim}" <<<"${reason}")"
 check "T5g the warning says why" "roster.py" "${out}"
 check "T5h the warning says what to run" "bmad setup" "${out}"
 P7="${DIR}/proj-7"; mkdir -p "${P7}/_bmad/scripts"; : > "${P7}/_bmad/scripts/roster.py"
