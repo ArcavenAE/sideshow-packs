@@ -26,7 +26,7 @@ pack: bmad
 
 # Composition this pack ships, and the single source of truth for it.
 # Consumed by build-bmad.sh when BMAD_MODULES is unset. Previously a literal
-# default inside the workflow, which the tag-push path could not override — so the
+# default inside the workflow, which the tag-push path could not override, so the
 # 2026-08-01 -r2 batch silently shipped without bmb + wds while its release
 # notes asserted "same upstream content" (sideshow-packs#20). Composition is
 # a property of the pack, so it is declared here beside the support bracket
