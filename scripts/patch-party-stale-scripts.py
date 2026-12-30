@@ -7,8 +7,10 @@ Upstream version: v7.3.0 (bmad-code-org/BMAD-METHOD)
 Why: party mode reads the cast with the project's own `_bmad/scripts` when that
 folder exists. A bmad 6.x copy of it has no roster.py, so party mode falls back
 to the old settings and returns no guests and no rooms, and reports nothing.
-The patch prints a warning that says so and names `bmad setup`. It changes
-nothing else: what party mode returns is the same.
+The patch prints a warning that says so and names `bmad setup`. When the folder
+is reached through a link, setup would write into what the link points at, so
+the warning says to replace the link first. It changes nothing else: what party
+mode returns is the same.
 
 The patch applies to v7.3.0 only. Any other version stops the build, so that
 someone reads the new upstream file and drops or updates this step. The build
@@ -41,9 +43,12 @@ NEW = (
     f"    # {MARKER}: say why the cast is missing.\n"
     '    if scripts == project_root / "_bmad" / "scripts" and scripts.is_dir() '
     'and not (scripts / "roster.py").is_file():\n'
+    '        fix = "Run bmad setup to refresh this project\'s scripts."\n'
+    "        if scripts.resolve() != scripts:\n"
+    '            fix = "Replace the link with a real folder first, then run bmad setup, or it writes into what the link points at."\n'
     "        _warn(\n"
     '            f"{scripts} has no roster.py, so the installed cast and rooms are "\n'
-    '            "missing from party mode. Run bmad setup to refresh this project\'s scripts."\n'
+    '            f"missing from party mode. {fix}"\n'
     "        )\n"
     "    data = _run_json(\n"
 )
