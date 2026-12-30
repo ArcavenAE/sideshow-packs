@@ -279,5 +279,106 @@ check_eq "G1 the 6.x installer line still refuses 7.3.0" "2" "$?"
 bash "${CHECK}" bmad 6.12.4 >/dev/null 2>&1
 check_eq "G2 6.12.4 is still supported" "0" "$?"
 
+# 5. The recorded party-mode patch: a project whose _bmad/scripts predates
+# roster.py is told why the cast is missing. The resolver here is a stand-in
+# written for these tests; nothing from upstream runs.
+party="bmad-party-mode/scripts/resolve_party.py"
+
+# make_party <dir> [moved]: make_bmad plus a party-mode skill. "moved" writes a
+# resolver that no longer carries the lines the patch edits.
+make_party() {
+    local d="$1" call="scripts = _scripts_dir(project_root, skill_root)"
+    [[ "${2:-}" == "moved" ]] && call="scripts = _scripts_dir(skill_root, project_root)"
+    make_bmad "$d"
+    record "$d" skills/core-tools/bmod-core-tools core-tools bmad bmad-review bmad-party-mode
+    skill "$d" skills/core-tools/bmad-party-mode
+    mkdir -p "$d/skills/core-tools/bmad-party-mode/scripts"
+    cat > "$d/skills/core-tools/${party}" <<PY
+import sys
+from pathlib import Path
+
+
+def _warn(message):
+    sys.stderr.write(f"warning: {message}\\n")
+
+
+def _run_json(cmd):
+    return None
+
+
+def _scripts_dir(project_root, skill_root):
+    for candidate in (project_root / "_bmad" / "scripts", skill_root.parent / "bmad" / "scripts"):
+        if candidate.is_dir():
+            return candidate
+    return project_root / "_bmad" / "scripts"
+
+
+def load_roster(project_root, skill_root):
+    ${call}
+    data = _run_json(
+        [sys.executable, str(scripts / "roster.py")]
+    )
+    return data
+
+
+load_roster(Path(sys.argv[1]), Path(sys.argv[2]))
+PY
+}
+sha_in() {
+    if command -v sha256sum >/dev/null; then sha256sum "$1" | awk '{print $1}'
+    else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
+
+B9="${DIR}/bmad-party"; make_party "$B9"; commit_tag "$B9" v7.3.0
+build party "$B9" "$T"
+check_eq "T5a the build with party mode exits 0" "0" "${rc}"
+X9="${DIR}/x-party"; mkdir -p "${X9}"; tar -C "${X9}" -xzf "${OUT}/bmad-7.3.0-arcaven.tar.gz" 2>/dev/null
+PS="${X9}/bmad-7.3.0/.claude/skills"
+PF="${PS}/${party}"
+meta="${OUT}/install.meta.yaml"
+check_eq "T5b install.meta records the patched file and upstream's file and version" \
+    ".claude/skills/${party}|skills/core-tools/${party}|7.3.0" \
+    "$(yq -r '.patches[0] | [.file, .upstream_file, .upstream_version] | join("|")' "${meta}" 2>/dev/null)"
+check "T5b2 the record says why" "roster.py" "$(yq -r '.patches[0].reason' "${meta}" 2>/dev/null)"
+check_eq "T5c the record carries both digests, and the patched one is what ships" \
+    "$(sha_in "$B9/skills/core-tools/${party}" 2>/dev/null) $(sha_in "${PF}" 2>/dev/null)" \
+    "$(yq -r '.patches[0] | [.upstream_sha256, .patched_sha256] | join(" ")' "${meta}" 2>/dev/null)"
+check_eq "T5d pack.yaml records the patch too" "party-mode-stale-scripts" \
+    "$(yq -r '.patches[0].id' "${X9}/bmad-7.3.0/pack.yaml" 2>/dev/null)"
+
+# run_party <project>: the built resolver's output, or a marker if it is absent
+# or unpatched, so a "no warning" case cannot pass on an unpatched build.
+run_party() {
+    grep -q 'sideshow-packs patch party-mode-stale-scripts' "${PF}" 2>/dev/null || { echo "resolver not patched"; return; }
+    python3 -I "${PF}" "$1" "${PS}/bmad-party-mode" 2>&1
+}
+P6="${DIR}/proj-6x"; mkdir -p "${P6}/_bmad/scripts"
+out="$(run_party "${P6}")"
+check "T5e scripts without roster.py: warns" "warning: " "${out}"
+check "T5f the warning says what is missing" "cast" "${out}"
+check "T5g the warning says why" "roster.py" "${out}"
+check "T5h the warning says what to run" "bmad setup" "${out}"
+P7="${DIR}/proj-7"; mkdir -p "${P7}/_bmad/scripts"; : > "${P7}/_bmad/scripts/roster.py"
+check_eq "T5i bmad 7 scripts: no warning" "" "$(run_party "${P7}")"
+P0="${DIR}/proj-none"; mkdir -p "${P0}"
+check_eq "T5j no _bmad/scripts: no warning" "" "$(run_party "${P0}")"
+mkdir -p "${PS}/bmad/scripts"
+check_eq "T5k no _bmad/scripts, a sibling copy without roster.py: no warning" "" "$(run_party "${P0}")"
+
+BM="${DIR}/bmad-moved"; make_party "$BM" moved; commit_tag "$BM" v7.3.0
+build moved "$BM" "$T"
+refused "T5l upstream lines moved: the build stops" "patch-party-stale-scripts"
+
+BV="${DIR}/bmad-next"; make_party "$BV"; commit_tag "$BV" v7.4.0
+make_register "${DIR}/next.yaml" "$(git -C "$BV" rev-parse HEAD)" "$(git -C "$T" rev-parse HEAD)"
+yq -i '.direct_tree[0].version = "7.4.0"' "${DIR}/next.yaml"
+OUT="${DIR}/next.out"
+log="$(PATH="${SHIMS}:${PATH}" BMAD_VERSION=7.4.0 BMAD_SRC="$BV" TEA_SRC="$T" \
+    BMAD_REGISTER="${DIR}/next.yaml" OUT_DIR="${OUT}" bash "${BUILD}" 2>&1)"
+rc=$?
+check_eq "T5m another version is refused: exit code" "1" "${rc}"
+check "T5n the refusal names the version the patch is for" "7.3.0" "${log}"
+check_eq "T5o no tarball for the other version" "no" "$(exists "${OUT}/bmad-7.4.0-arcaven.tar.gz")"
+
 echo "${pass} passed, ${fail} failed"
 [[ "${fail}" -eq 0 ]]
