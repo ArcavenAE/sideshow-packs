@@ -59,10 +59,21 @@ jobs:
           sudo chmod +x /usr/local/bin/yq
           yq --version
 
-      - name: Run intake
+      - name: Run intake (bmad)
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
           SOAK_HOURS: ${{ inputs.soak_hours || '72' }}
           MAX_DISPATCH: ${{ inputs.max_dispatch || '3' }}
+        run: bash scripts/upstream-intake.sh
+      # Report only: the script dispatches builds for bmad and nothing else.
+      - name: Run intake (vsdd-factory)
+        # Watched even when the bmad step fails; the job still ends red.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+          SOAK_HOURS: ${{ inputs.soak_hours || '72' }}
+          PACK: vsdd-factory
+          UPSTREAM: drbothen/vsdd-factory
         run: bash scripts/upstream-intake.sh

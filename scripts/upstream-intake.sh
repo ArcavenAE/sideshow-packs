@@ -45,19 +45,13 @@
 #   UPSTREAM       upstream repo (default bmad-code-org/BMAD-METHOD)
 #   PACK           pack name (default bmad)
 #
-# ONLY bmad is watched today, and the workflow runs this script once with
-# those defaults. vsdd-factory is NOT watched: upstream published
-# v1.0.0-rc.25 on 2026-09-04 and no intake run saw it, because this script
-# assumes a stable-semver release line in four places and vsdd-factory
-# ships a prerelease line (v1.0.0-rc.N):
-#   1. the upstream gather rejects `.prerelease == true`
-#   2. its tag filter is `^v[0-9]+\.[0-9]+\.[0-9]+$`, which no rc tag matches
-#   3. the FLOOR expression parses each dotted part with `tonumber`, so a
-#      register carrying `1.0.0-rc.23` fails with `"0-rc" cannot be parsed
-#      as a number` before any release is considered
-#   4. modules_for() is bmad composition policy with no direct-tree branch
-# Tracked as aae-orc-ss5tn. The ledger title and the Latest-marker filter
-# below are already pack-safe, so those four are the whole remaining gap.
+# Which tags count comes from release_line in the pack's register. A
+# `prerelease` line takes vX.Y.Z-rc.N and vX.Y.Z tags; any other value takes
+# stable releases only.
+#
+# Only bmad builds are dispatched. Every other pack is report only: a new
+# release opens an issue, its build is started by hand, and the Latest marker
+# is left alone.
 #
 # Test seams (paths to JSON fixtures; unset = live gh calls):
 #   UPSTREAM_RELEASES_FILE  [{tag_name, published_at, draft, prerelease}]
@@ -101,6 +95,12 @@ require_uint SOAK_HOURS "${SOAK_HOURS}"
 require_uint MIN_OBS_HOURS "${MIN_OBS_HOURS}"
 require_uint MAX_DISPATCH "${MAX_DISPATCH}"
 
+# Fail closed: a pack is report only unless it is named here.
+REPORT_ONLY=1
+[[ "${PACK}" == "bmad" ]] && REPORT_ONLY=0
+# What a report-only pack's issues say in place of a promised build.
+HAND_BUILD="builds for this pack are started by hand. Check with the maintainers before starting a build"
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGISTRY_FILE="${REGISTRY_FILE:-${ROOT}/registry/${PACK}-pack-support.yaml}"
 
@@ -122,9 +122,15 @@ epoch_to_iso() {
 
 NOW="${NOW_EPOCH:-$(date -u +%s)}"
 
+# sort -V puts 1.0.0 before 1.0.0-rc.1. It puts "~" before the end of a
+# string, so ranking the candidate as 1.0.0~rc.1 gives semver order.
+version_sort() {
+    sed 's/-rc\./~rc./' | sort -V | sed 's/~rc\./-rc./'
+}
+
 # $1 >= $2 under semver ordering
 semver_ge() {
-    [[ "$(printf '%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]
+    [[ "$(printf '%s\n' "$2" "$1" | version_sort | sed -n 1p)" == "$2" ]]
 }
 
 # --- Data sources ------------------------------------------------------
@@ -240,6 +246,8 @@ save_obs() { # json
 # (aae-orc-zb12), this moves into the register.
 modules_for() {
     local v="$1"
+    # Only bmad is composed from modules.
+    [[ "${PACK}" == "bmad" ]] || return 0
     if semver_ge "$v" "6.7.0"; then echo "bmm,cis,gds,tea,bmb,wds"
     elif semver_ge "$v" "6.4.0"; then echo "bmm,cis,gds,tea,bmb"
     else echo "bmm,cis,gds,tea"; fi
@@ -258,7 +266,16 @@ verified_pins_for() { # version -> pins on stdout, exit 1 when none
     [[ "$p" =~ ^[a-z]+=[A-Za-z0-9._-]+(,[a-z]+=[A-Za-z0-9._-]+)*$ ]] || return 1
     printf '%s\n' "$p"
 }
-FLOOR="$(jq -r '[.[].min] | sort_by(split(".") | map(tonumber)) | first' <<< "${BRACKETS_JSON}")"
+# A missing or mistyped min would raise or blank the floor, and the run would
+# report nothing new and exit 0. Every range is checked, not only the lowest.
+MINS="$(jq -r '.[].min' <<< "${BRACKETS_JSON}")"
+while read -r min; do
+    [[ "${min}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || {
+        echo "error: each validated range in ${REGISTRY_FILE} needs min as X.Y.Z or X.Y.Z-rc.N (got: ${min:-<none>})"
+        exit 1
+    }
+done <<< "${MINS}"
+FLOOR="$(version_sort <<< "${MINS}" | sed -n 1p)"
 
 in_bracket() { # version -> 0/1 exit
     local v="$1" min max n i
@@ -275,9 +292,12 @@ in_bracket() { # version -> 0/1 exit
 
 # --- Gather ------------------------------------------------------------
 
-UPSTREAM_JSON="$(upstream_releases_json | jq '[.[]
-    | select(.draft == false and (.prerelease // false) == false)
-    | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+RELEASE_LINE="$(yq -r '.release_line // "stable"' "${REGISTRY_FILE}")"
+UPSTREAM_JSON="$(upstream_releases_json | jq --arg line "${RELEASE_LINE}" '[.[]
+    | select(.draft == false and ($line == "prerelease" or (.prerelease // false) == false))
+    | select(.tag_name | test(if $line == "prerelease"
+        then "^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc\\.[0-9]+)?$"
+        else "^v[0-9]+\\.[0-9]+\\.[0-9]+$" end))
     | {tag_name, published_at}]')"
 
 LOCAL_JSON="$(local_releases_json)"
@@ -296,7 +316,7 @@ MISSING="$(comm -23 \
     <(printf '%s\n' "${HAVE_VERSIONS}" | LC_ALL=C sort -u) \
     | while read -r v; do
         [[ -n "$v" ]] && semver_ge "$v" "${FLOOR}" && echo "$v" || true
-      done | sort -V)"
+      done | version_sort)"
 
 if [[ -z "${MISSING}" ]]; then
     log "no unpackaged upstream versions at or above floor ${FLOOR}"
@@ -336,9 +356,11 @@ for ver in ${MISSING}; do
 
     if [[ "${obs_sha}" != "${sha_now}" ]]; then
         log "${ver}: REFUSED, tag SHA changed during soak (${obs_sha:0:12} -> ${sha_now:0:12})"
+        after="the next scheduled run after the restarted window packages it"
+        (( REPORT_ONLY )) && after="after the restarted window, ${HAND_BUILD}"
         ensure_issue \
             "$(drift_title "${ver}")" \
-            "The upstream tag \`${tag}\` on ${UPSTREAM} resolved to \`${obs_sha}\` when first observed (${obs_seen}) and now resolves to \`${sha_now}\`. This looks like a retag or force-push. Packaging is refused and the version stays quarantined while this issue is open; the soak restarts against the new SHA. If the retag is legitimate, close this issue; the next scheduled run after the restarted window packages it. bd: aae-orc-4t1k."
+            "The upstream tag \`${tag}\` on ${UPSTREAM} resolved to \`${obs_sha}\` when first observed (${obs_seen}) and now resolves to \`${sha_now}\`. This looks like a retag or force-push. Packaging is refused and the version stays quarantined while this issue is open; the soak restarts against the new SHA. If the retag is legitimate, close this issue; ${after}. bd: aae-orc-4t1k."
         OBS="$(jq -c --arg v "$ver" --arg s "$sha_now" --arg t "$(epoch_to_iso "${NOW}")" \
             '. + {($v): {sha: $s, first_seen: $t}}' <<< "${OBS}")"
         OBS_CHANGED=1
@@ -362,9 +384,19 @@ for ver in ${MISSING}; do
 
     if ! in_bracket "${ver}"; then
         log "${ver}: soaked + sha stable, but outside the validated support bracket"
+        after="the next scheduled run will then dispatch the build"
+        (( REPORT_ONLY )) && after="${HAND_BUILD}"
         ensure_issue \
             "upstream-intake: ${PACK} ${ver} is outside the validated support bracket" \
-            "Upstream ${UPSTREAM} published \`${tag}\` (${published_at}); it has soaked ${published_age_h}h with a stable SHA (\`${sha_now}\`) and is ready to package, but it falls outside every validated bracket in \`registry/${PACK}-pack-support.yaml\`. Follow \`registry/pack-support-revalidation-runbook.md\` to re-verify the pipeline assumptions and extend the bracket; the next scheduled run will then dispatch the build. bd: aae-orc-4t1k."
+            "Upstream ${UPSTREAM} published \`${tag}\` (${published_at}); it has soaked ${published_age_h}h with a stable SHA (\`${sha_now}\`) and is ready to package, but it falls outside every validated bracket in \`registry/${PACK}-pack-support.yaml\`. Follow \`registry/pack-support-revalidation-runbook.md\` to re-verify the pipeline assumptions and extend the bracket; ${after}. bd: aae-orc-4t1k."
+        continue
+    fi
+
+    if (( REPORT_ONLY )); then
+        log "${ver}: soaked + sha stable, in bracket; report only"
+        ensure_issue \
+            "upstream-intake: ${PACK} ${ver} is ready to package" \
+            "Upstream ${UPSTREAM} published \`${tag}\` (${published_at}); it has soaked ${published_age_h}h with a stable SHA (\`${sha_now}\`) and falls inside a validated bracket. Note that ${HAND_BUILD}. bd: aae-orc-ss5tn."
         continue
     fi
 
@@ -423,7 +455,7 @@ HIGHEST_PUBLISHED="$(jq -r --arg p "${PACK}-v" \
     '[.[] | select(.draft == false and (.prerelease // false) == false) | .tag_name | select(startswith($p)) | ltrimstr($p)] | .[]' \
     <<< "${LOCAL_JSON}" | sort -V | tail -1)"
 
-if [[ -n "${HIGHEST_PUBLISHED}" ]]; then
+if [[ -n "${HIGHEST_PUBLISHED}" ]] && (( ! REPORT_ONLY )); then
     if [[ -n "${CURRENT_LATEST:-}" ]]; then
         latest_tag="${CURRENT_LATEST}"
     else

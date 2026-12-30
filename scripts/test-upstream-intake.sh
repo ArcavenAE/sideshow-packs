@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Scenario tests for scripts/upstream-intake.sh. Self-contained: all
-# data sources come through the script's test seams, DRY_RUN=1
-# throughout, no network calls and no mutations. Run from anywhere:
+# data sources come through the script's test seams, no network calls
+# and no mutations. Cases run with DRY_RUN=1 except T20 and the live_run
+# cases, which run with DRY_RUN=0 behind a gh stand-in. Run from anywhere:
 #
 #   bash scripts/test-upstream-intake.sh
 #
@@ -257,6 +258,228 @@ run_intake REGISTRY_FILE="$DIR/registry-badpins.yaml" > t12.out 2>&1
 check "T12 skipped as unverified"     t12.out '6\.11\.1: soaked \+ sha stable, in bracket, but the register records no verified pins'
 check_absent "T12 not dispatched"     t12.out 'dispatch build-pack'
 check_absent "T12 payload not echoed" t12.out 'pwned'
+
+# --- A pre-release line, reported and never built (PACK=vsdd-factory) ---
+# Each scenario is one check that also needs a clean exit, so a run that dies
+# early cannot pass by printing nothing.
+rc_fixtures() { # upstream tags, all published long ago and observed
+    python3 -I - "$(h 200)" "$(h 30)" "$@" <<'PY'
+import json, sys
+published, seen, tags = sys.argv[1], sys.argv[2], sys.argv[3:]
+json.dump([{"tag_name": t, "published_at": published, "draft": False,
+            "prerelease": "-rc." in t} for t in tags], open("upstream.json", "w"))
+json.dump({t: "d" * 40 for t in tags}, open("shas.json", "w"))
+json.dump({t[1:]: {"sha": "d" * 40, "first_seen": seen} for t in tags}, open("obs.json", "w"))
+PY
+    cat > local.json <<'EOF'
+[{"tag_name":"vsdd-factory-v1.0.0-rc.25","draft":false,"prerelease":true}]
+EOF
+    echo '[]' > issues.json
+    cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.25
+EOF
+}
+
+run_rc() { # output-file
+    run_intake PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml" > "$1" 2>&1
+    echo "exit=$?" >> "$1"
+}
+
+one_issue_no_build() { # name output-file issue-pattern
+    if grep -qx 'exit=0' "$2" && [[ "$(grep -c 'would open issue:' "$2")" == 1 ]] \
+        && grep -qE "would open issue: $3" "$2" && grep -q 'done: dispatched=0 ' "$2" && ! grep -qE 'dispatch [a-z-]+\.yml' "$2" \
+        && ! grep -q 'Latest marker' "$2"; then
+        PASS=$((PASS+1)); echo "PASS: $1"
+    else FAIL=$((FAIL+1)); echo "FAIL: $1  (want one issue '$3', no build, no marker step)"; sed 's/^/    /' "$2"; fi
+}
+
+echo "=== T13: a new release candidate outside the bracket opens one issue, no build ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25 v1.0.0-rc.9
+run_rc t13.out
+one_issue_no_build "T13 rc.26 reported" t13.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is outside the validated support bracket'
+
+echo "=== T14: inside the bracket with verified pins, still reported and not built ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.26
+verified_pins:
+  - version: "1.0.0-rc.26"
+    pins: "cis=v0.3.2"
+EOF
+run_rc t14.out
+one_issue_no_build "T14 rc.26 ready, not built" t14.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is ready to package'
+
+echo "=== T15: the newest candidate already packaged opens nothing ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.25 v1.0.0-rc.24 v1.0.0-rc.9
+run_rc t15.out
+if grep -qx 'exit=0' t15.out && grep -q 'no unpackaged upstream versions at or above floor 1.0.0-rc.25' t15.out \
+    && ! grep -q 'would open issue:' t15.out && ! grep -q 'dispatch build-pack' t15.out; then
+    PASS=$((PASS+1)); echo "PASS: T15 nothing opened"
+else FAIL=$((FAIL+1)); echo "FAIL: T15 nothing opened"; sed 's/^/    /' t15.out; fi
+
+echo "=== T16: the final release ranks above its own candidates ==="
+reset_fixtures; rc_fixtures v1.0.0 v1.0.0-rc.25
+run_rc t16.out
+one_issue_no_build "T16 final 1.0.0 reported" t16.out 'upstream-intake: vsdd-factory 1\.0\.0 is outside the validated support bracket'
+
+echo "=== T17: the workflow watches both packs ==="
+WORKFLOW="$(dirname "$SCRIPT")/../.github/workflows/upstream-intake.yml"
+steps="$(yq -o json -I0 '[.jobs[].steps[] | select(.run == "bash scripts/upstream-intake.sh") | {"p": (.env.PACK // "bmad"), "u": (.env.UPSTREAM // ""), "dry": (.env.DRY_RUN // ""), "soak": (.env.SOAK_HOURS // ""), "if": (.if // "")}]' "$WORKFLOW")"
+if jq -e 'length == 2 and .[0].p == "bmad" and .[1].p == "vsdd-factory" and .[1].u == "drbothen/vsdd-factory"
+    and .[1].dry == .[0].dry and .[1].soak == .[0].soak and (.[1].if | test("cancelled|always"))' <<< "$steps" >/dev/null; then
+    PASS=$((PASS+1)); echo "PASS: T17 workflow runs both"
+else FAIL=$((FAIL+1)); echo "FAIL: T17 workflow runs both"; fi
+
+echo "=== T18: the lowest of several ranges is found by number ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.9 v1.0.0-rc.8 v1.0.0-beta.30
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.10
+    max: 1.0.0-rc.10
+  - min: 1.0.0-rc.9
+    max: 1.0.0-rc.9
+EOF
+run_rc t18.out
+one_issue_no_build "T18 rc.9 found" t18.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.9 is ready to package'
+
+echo "=== T19: only release candidates and finals count ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25 v1.0.0-zeta.1
+run_rc t19.out
+one_issue_no_build "T19 other pre-release tags ignored" t19.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is outside'
+
+verdict() { # name status output-file
+    if [[ "$2" == 0 ]]; then PASS=$((PASS+1)); echo "PASS: $1"
+    else FAIL=$((FAIL+1)); echo "FAIL: $1"; sed 's/^/    /' "$3"; fi
+}
+
+echo "=== T20: a live run (DRY_RUN=0) never starts a build for this pack ==="
+# gh here is a shim that only records its arguments. The case is skipped as a
+# failure, never run, unless the shim is what PATH resolves.
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+mkdir -p shim
+printf '#!/bin/sh\necho "$*" >> "%s/gh-calls"\n' "$DIR" > shim/gh; chmod 755 shim/gh
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.26
+verified_pins:
+  - version: "1.0.0-rc.26"
+    pins: "cis=v0.3.2"
+EOF
+: > gh-calls
+if [[ "$(PATH="$DIR/shim:$PATH" command -v gh)" == "$DIR/shim/gh" ]]; then
+    run_intake DRY_RUN=0 PATH="$DIR/shim:$PATH" PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml" > t20.out 2>&1
+    echo "exit=$?" >> t20.out
+    grep -qx 'exit=0' t20.out && grep -q 'open issue: .*rc\.26 is ready' t20.out && ! grep -q 'workflow run' gh-calls
+    verdict "T20 no build on a live run" $? t20.out
+else
+    FAIL=$((FAIL+1)); echo "FAIL: T20 gh shim not first on PATH; not run"
+fi
+
+echo "=== T21: a candidate still soaking is not reported ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+python3 -I - "$(h 1)" <<'PY'
+import json, sys
+u = json.load(open("upstream.json"))
+u[0]["published_at"] = sys.argv[1]
+json.dump(u, open("upstream.json", "w"))
+PY
+run_rc t21.out
+grep -qx 'exit=0' t21.out && grep -q 'rc\.26: soaking' t21.out && ! grep -q 'open issue' t21.out
+verdict "T21 young candidate not reported" $? t21.out
+
+echo "=== T22: a tag that moved during the soak is reported as moved ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+printf '{"1.0.0-rc.26":{"sha":"OLD9","first_seen":"%s"}}' "$(h 30)" > obs.json
+run_rc t22.out
+grep -qx 'exit=0' t22.out && grep -q 'open issue: .*rc\.26 tag SHA changed' t22.out && ! grep -q 'rc\.26 is ' t22.out
+verdict "T22 moved tag" $? t22.out
+
+# A live run behind a gh stand-in that only records its arguments. ISSUES_FILE is
+# unset, so issues are "created" through the stand-in and their bodies recorded.
+# Never runs unless the stand-in is what PATH resolves.
+live_run() { # output-file, extra env assignments
+    local out="$1"; shift
+    mkdir -p shim
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/gh-calls"\n' "$DIR" > shim/gh; chmod 755 shim/gh
+    : > gh-calls
+    if [[ "$(PATH="$DIR/shim:$PATH" command -v gh)" != "$DIR/shim/gh" ]]; then
+        echo "gh stand-in not first on PATH; not run" > "$out"; return 1
+    fi
+    run_intake DRY_RUN=0 PATH="$DIR/shim:$PATH" ISSUES_FILE= "$@" > "$out" 2>&1
+    echo "exit=$?" >> "$out"
+}
+
+echo "=== T23: a published stable release of a report-only pack leaves Latest alone ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+cat > local.json <<'EOF'
+[{"tag_name":"vsdd-factory-v1.0.0","draft":false,"prerelease":false}]
+EOF
+run_rc t23.out
+grep -qx 'exit=0' t23.out && grep -q 'done: dispatched=0 ' t23.out && ! grep -q 'Latest marker' t23.out
+verdict "T23 dry run has no marker step" $? t23.out
+live_run t23-live.out CURRENT_LATEST= PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml"
+grep -qx 'exit=0' t23-live.out && grep -q 'done: dispatched=0 ' t23-live.out && grep -q '^issue create ' gh-calls \
+    && ! grep -q 'releases/latest' gh-calls && ! grep -q '^release edit' gh-calls
+verdict "T23 live run neither reads nor moves Latest" $? gh-calls
+
+ask_first='[Cc]heck with the maintainers before starting a build'
+
+issue_body_asks_first() { # name title-pattern
+    grep -qx 'exit=0' t24.out && grep -E "^issue create .*--title .*$2 --body " gh-calls | grep -qE "$ask_first"
+    verdict "$1" $? gh-calls
+}
+
+echo "=== T24: every issue for a report-only pack says to check before building ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+live_run t24.out PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml"
+issue_body_asks_first "T24 outside-bracket issue" 'outside the validated support bracket'
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.26
+EOF
+live_run t24.out PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml"
+issue_body_asks_first "T24 ready-to-package issue" 'is ready to package'
+printf '{"1.0.0-rc.26":{"sha":"OLD9","first_seen":"%s"}}' "$(h 30)" > obs.json
+live_run t24.out PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml"
+issue_body_asks_first "T24 moved-tag issue" 'tag SHA changed during soak'
+
+echo "=== T25: the moved-tag issue promises a build only where intake starts one ==="
+grep -q 'tag SHA changed during soak' gh-calls && ! grep -q 'packages it' gh-calls
+report_only=$?
+reset_fixtures
+printf '{"6.11.1":{"sha":"OLD9","first_seen":"%s"}}' "$(h 30)" > obs.json
+live_run t25.out
+grep -E '^issue create .*tag SHA changed during soak' gh-calls | grep -q 'packages it' \
+    && ! grep -qE "$ask_first" gh-calls && [[ $report_only == 0 ]]
+verdict "T25 report-only wording differs from bmad" $? gh-calls
+
+bad_min() { # name, register body; extra env assignments follow
+    local name="$1" register="$2"; shift 2
+    printf '%s\n' "$register" > registry-badmin.yaml
+    run_intake REGISTRY_FILE="$DIR/registry-badmin.yaml" "$@" > t26.out 2>&1
+    local rc=$?
+    [[ $rc != 0 ]] && grep -q '^error: .*min' t26.out && ! grep -q 'unpackaged upstream versions' t26.out
+    verdict "$name" $? t26.out
+}
+
+echo "=== T26: a missing or mistyped min is an error, not 'nothing new' ==="
+reset_fixtures
+bad_min "T26 mistyped min key (bmad)" $'validated:\n  - mim: 6.3.0\n    max: 6.99.0'
+rc_fixtures v1.0.0-rc.26
+bad_min "T26 mistyped min value" $'release_line: prerelease\nvalidated:\n  - min: 1.0.0-rc25\n    max: 1.0.0-rc.26' PACK=vsdd-factory
+bad_min "T26 one of two ranges has no min" $'release_line: prerelease\nvalidated:\n  - max: 1.0.0-rc.20\n  - min: 1.0.0-rc.30\n    max: 1.0.0-rc.30' PACK=vsdd-factory
+bad_min "T26 no validated range" $'release_line: prerelease\nvalidated: []' PACK=vsdd-factory
 
 echo
 echo "=== RESULT: $PASS passed, $FAIL failed ==="
