@@ -353,6 +353,55 @@ reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25 v1.0.0-zeta.1
 run_rc t19.out
 one_issue_no_build "T19 other pre-release tags ignored" t19.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is outside'
 
+verdict() { # name status output-file
+    if [[ "$2" == 0 ]]; then PASS=$((PASS+1)); echo "PASS: $1"
+    else FAIL=$((FAIL+1)); echo "FAIL: $1"; sed 's/^/    /' "$3"; fi
+}
+
+echo "=== T20: a live run (DRY_RUN=0) never starts a build for this pack ==="
+# gh here is a shim that only records its arguments. The case is skipped as a
+# failure, never run, unless the shim is what PATH resolves.
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+mkdir -p shim
+printf '#!/bin/sh\necho "$*" >> "%s/gh-calls"\n' "$DIR" > shim/gh; chmod 755 shim/gh
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.26
+verified_pins:
+  - version: "1.0.0-rc.26"
+    pins: "cis=v0.3.2"
+EOF
+: > gh-calls
+if [[ "$(PATH="$DIR/shim:$PATH" command -v gh)" == "$DIR/shim/gh" ]]; then
+    run_intake DRY_RUN=0 PATH="$DIR/shim:$PATH" PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml" > t20.out 2>&1
+    echo "exit=$?" >> t20.out
+    grep -qx 'exit=0' t20.out && grep -q 'open issue: .*rc\.26 is ready' t20.out && ! grep -q 'workflow run' gh-calls
+    verdict "T20 no build on a live run" $? t20.out
+else
+    FAIL=$((FAIL+1)); echo "FAIL: T20 gh shim not first on PATH; not run"
+fi
+
+echo "=== T21: a candidate still soaking is not reported ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+python3 -I - "$(h 1)" <<'PY'
+import json, sys
+u = json.load(open("upstream.json"))
+u[0]["published_at"] = sys.argv[1]
+json.dump(u, open("upstream.json", "w"))
+PY
+run_rc t21.out
+grep -qx 'exit=0' t21.out && grep -q 'rc\.26: soaking' t21.out && ! grep -q 'open issue' t21.out
+verdict "T21 young candidate not reported" $? t21.out
+
+echo "=== T22: a tag that moved during the soak is reported as moved ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+printf '{"1.0.0-rc.26":{"sha":"OLD9","first_seen":"%s"}}' "$(h 30)" > obs.json
+run_rc t22.out
+grep -qx 'exit=0' t22.out && grep -q 'open issue: .*rc\.26 tag SHA changed' t22.out && ! grep -q 'rc\.26 is ' t22.out
+verdict "T22 moved tag" $? t22.out
+
 echo
 echo "=== RESULT: $PASS passed, $FAIL failed ==="
 exit $((FAIL > 0))
