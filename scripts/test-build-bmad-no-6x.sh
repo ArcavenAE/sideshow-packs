@@ -61,6 +61,17 @@ for bad in 7.3.0-rc. 7.3.0-rc..1 7.3.0-.rc 7.3.0-rc.01; do
     refused "${bad} is refused" "$exact" "BMAD_VERSION=${bad}" ALLOW_UNSUPPORTED=1
 done
 
+refused "a 6.x prerelease is refused" "$six" BMAD_VERSION=6.13.0-next.1 ALLOW_UNSUPPORTED=1
+refused "a trailing newline is refused" "$exact" $'BMAD_VERSION=7.3.0\n' ALLOW_UNSUPPORTED=1
+refused "a trailing space is refused" "$exact" "BMAD_VERSION=7.3.0 " ALLOW_UNSUPPORTED=1
+for bad in 7.0.0-01 7.0.0-.. 7.0.0-beta..1; do
+    refused "${bad} is refused" "$exact" "BMAD_VERSION=${bad}" ALLOW_UNSUPPORTED=1
+done
+
+run_build BMAD_VERSION=7.0.0-beta.1 ALLOW_UNSUPPORTED=1
+grep -q '^npx ' "$DIR/calls" && ! grep -q 'REFUSED' "$DIR/out.log"
+verdict "control: 7.0.0-beta.1 is accepted as exact" $?
+
 # Control: an ordinary prerelease is an exact version and reaches the installer.
 run_build BMAD_VERSION=7.3.0-rc.1 ALLOW_UNSUPPORTED=1
 grep -q '^npx ' "$DIR/calls" && ! grep -q 'REFUSED' "$DIR/out.log"
