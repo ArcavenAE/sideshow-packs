@@ -119,6 +119,86 @@ if OUT_DIR="$DIR/r6" VERSION=0.0.1 bash "$SD/build-testpack.sh" > "$DIR/r6.out" 
     ok "R6 testpack built"
 else bad "R6 testpack" "$DIR/r6.out"; fi
 
+echo "=== R9: verify refuses every entry the hash list does not name ==="
+unlisted() { # name, command that adds the entry inside the dir
+    local d="$DIR/r9-$1"
+    fixture "$d"
+    H="$(hashes "$d")"
+    (cd "$d" && eval "$2")
+    if ! PACK_HASHES="$H" bash "$SD/release-hashes.sh" verify "$d" > "$DIR/r9.out" 2>&1 \
+        && grep -q 'unlisted: ' "$DIR/r9.out"; then
+        ok "R9 $1"
+    else bad "R9 $1 is accepted" "$DIR/r9.out"; fi
+}
+unlisted hidden_archive 'echo other > .other-arcaven.tar.gz'
+unlisted hidden_file 'echo other > .env'
+unlisted folder 'mkdir extra'
+unlisted hidden_folder 'mkdir .extra'
+unlisted link 'ln -s provenance.json extra-link'
+unlisted two_listed_names 'echo other > "provenance.json file-manifest.csv"'
+
+echo "=== R10: the sign step hands the one checked archive to attestation ==="
+fixture "$DIR/r10"
+H="$(hashes "$DIR/r10")"
+: > "$DIR/r10.output"
+if sign "$DIR/r10" "$DIR/r10.out" GITHUB_OUTPUT="$DIR/r10.output" \
+    && [[ "$(cat "$DIR/r10.output")" == "archive=$DIR/r10/testpack-0.0.1-arcaven.tar.gz" ]]; then
+    ok "R10 archive named"
+else bad "R10 the sign step does not name the checked archive" "$DIR/r10.out"; fi
+
+echo "=== R11: unpacking takes only plain files and folders, within limits ==="
+# mk <archive> <kind>: an archive with one good file and one entry of <kind>
+mk() {
+    python3 -I - "$1" "$2" <<'PY'
+import io, sys, tarfile
+out, kind = sys.argv[1], sys.argv[2]
+def add(t, name, type_=tarfile.REGTYPE, data=b"x", link=""):
+    m = tarfile.TarInfo(name)
+    m.type, m.linkname, m.mode = type_, link, 0o755
+    m.size = len(data) if type_ == tarfile.REGTYPE else 0
+    t.addfile(m, io.BytesIO(data) if type_ == tarfile.REGTYPE else None)
+with tarfile.open(out, "w:gz") as t:
+    add(t, "./", tarfile.DIRTYPE)
+    add(t, "./p/hello.sh")
+    if kind == "symlink":
+        add(t, "p/l", tarfile.SYMTYPE, link="/etc/hosts")
+    elif kind == "hardlink":
+        add(t, "p/l", tarfile.LNKTYPE, link="p/hello.sh")
+    elif kind == "fifo":
+        add(t, "p/l", tarfile.FIFOTYPE)
+    elif kind == "dotdot":
+        add(t, "p/../../outside")
+    elif kind == "absolute":
+        add(t, "/outside-absolute")
+    elif kind == "many":
+        for i in range(5):
+            add(t, "p/f%d" % i)
+    elif kind == "large":
+        add(t, "p/big", data=b"x" * 2048)
+PY
+}
+unpack() { bash "$SD/unpack-pack.sh" "$1" "$2" > "$DIR/r11.out" 2>&1; }
+mk "$DIR/r11-good.tgz" good
+if unpack "$DIR/r11-good.tgz" "$DIR/r11-good" && [[ -x "$DIR/r11-good/p/hello.sh" ]]; then
+    ok "R11 a plain archive unpacks and keeps the exec bit"
+else bad "R11 a plain archive does not unpack" "$DIR/r11.out"; fi
+refused_entry() { # kind pattern, env assignments
+    local kind="$1" pattern="$2"
+    shift 2
+    mk "$DIR/r11-$kind.tgz" "$kind"
+    if ! env "$@" bash "$SD/unpack-pack.sh" "$DIR/r11-$kind.tgz" "$DIR/r11-$kind" > "$DIR/r11.out" 2>&1 \
+        && grep -q "$pattern" "$DIR/r11.out" && [[ ! -e "$DIR/r11-$kind/p/hello.sh" ]]; then
+        ok "R11 $kind refused with nothing unpacked"
+    else bad "R11 $kind is not refused" "$DIR/r11.out"; fi
+}
+refused_entry symlink 'not a plain file or folder'
+refused_entry hardlink 'not a plain file or folder'
+refused_entry fifo 'not a plain file or folder'
+refused_entry dotdot 'outside the target'
+refused_entry absolute 'outside the target'
+refused_entry many 'too many entries' UNPACK_MAX_ENTRIES=4
+refused_entry large 'too large' UNPACK_MAX_BYTES=1024
+
 echo
 echo "passed=$PASS failed=$FAIL"
 [[ "$FAIL" == 0 ]]
