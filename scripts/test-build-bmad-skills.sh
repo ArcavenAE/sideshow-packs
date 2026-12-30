@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Scenario tests for build-bmad-skills.sh, the bmad 7.x direct-tree capture
+# (aae-orc-hbghh). Self-contained: local fixture repos stand in for bmad and
+# tea, no network. Run from anywhere:
+#
+#   bash scripts/test-build-bmad-skills.sh
+#
+# Needs git, jq, yq and python3 3.11 or newer.
+set -uo pipefail
+
+SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${SD}/.." && pwd)"
+BUILD="${SD}/build-bmad-skills.sh"
+CHECK="${SD}/check-support.sh"
+REAL_REG="${ROOT}/registry/bmad-pack-support.yaml"
+DIR="$(mktemp -d -t build-bmad-skills-test-XXXXXX)"
+trap 'rm -rf "$DIR"' EXIT
+DIR="$(cd "${DIR}" && pwd -P)"
+
+pass=0
+fail=0
+check_eq() { # name expected actual
+    if [[ "$2" == "$3" ]]; then pass=$((pass + 1)); else
+        fail=$((fail + 1)); echo "FAIL: $1: expected '$2', got '$3'"; fi
+}
+check() { # name needle haystack
+    if grep -qF -- "$2" <<<"$3"; then pass=$((pass + 1)); else
+        fail=$((fail + 1)); echo "FAIL: $1: '$2' not in output"; echo "$3" | sed 's/^/    /'; fi
+}
+exists() { [[ -e "$1" ]] && echo yes || echo no; }
+
+commit_tag() { # repo tag
+    (
+        cd "$1" || exit 1
+        git init -q -b main
+        git -c core.autocrlf=false add -A
+        git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m fixture
+        git -c user.name=t -c user.email=t@example.invalid -c tag.gpgsign=false tag "$2"
+    )
+}
+
+skill() { # repo relpath
+    mkdir -p "$1/$2"
+    printf -- '---\nname: %s\n---\nbody of %s\n' "$(basename "$2")" "$2" > "$1/$2/SKILL.md"
+}
+record() { # repo relpath code [member...]
+    local repo="$1" rel="$2" code="$3" m list=""
+    shift 3
+    skill "${repo}" "${rel}"
+    for m in "$@"; do list="${list}\"${m}\", "; done
+    printf '[bmod]\ncode = "%s"\nskills = [%s]\n' "${code}" "${list}" > "${repo}/${rel}/bmod.toml"
+}
+
+# make_bmad <dir>: core-tools and method with member skills, a one-folder
+# module (creative), and founder, which the register leaves out.
+make_bmad() {
+    local d="$1"
+    mkdir -p "$d"
+    printf 'MIT fixture licence, bmad\n' > "$d/LICENSE"
+    record "$d" skills/core-tools/bmod-core-tools core-tools bmad bmad-review
+    skill "$d" skills/core-tools/bmad
+    skill "$d" skills/core-tools/bmad-review
+    record "$d" skills/method/bmod-method method bmad-build
+    skill "$d" skills/method/bmad-build
+    mkdir -p "$d/skills/method/bmad-build/scripts"
+    printf '#!/usr/bin/env python3\nprint("x")\n' > "$d/skills/method/bmad-build/scripts/run.py"
+    chmod 755 "$d/skills/method/bmad-build/scripts/run.py"
+    record "$d" skills/creative/bmad-creative-agent-director creative
+    record "$d" skills/founder/bmad-founder-agent-advisor founder
+}
+make_tea() {
+    local d="$1"
+    mkdir -p "$d"
+    printf 'MIT fixture licence, tea\n' > "$d/LICENSE"
+    record "$d" skills/bmod-tea tea bmad-tea
+    skill "$d" skills/bmad-tea
+}
+
+# make_register <out> <bmad commit> <tea commit>
+make_register() {
+    cat > "$1" <<YAML
+direct_tree:
+  - version: "7.3.0"
+    upstream_commit: "$2"
+    content_root: skills
+    modules: [core-tools, method, creative]
+    external:
+      - module: tea
+        repo: https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise.git
+        tag: v5.0.0
+        upstream_commit: "$3"
+        content_root: skills
+YAML
+}
+
+# build <case> <bmad fixture> <tea fixture> [register]: sets rc, log, OUT.
+build() {
+    local name="$1" b="$2" t="$3" reg="${4:-}"
+    if [[ -z "${reg}" ]]; then
+        reg="${DIR}/${name}.register.yaml"
+        make_register "${reg}" "$(git -C "$b" rev-parse HEAD)" "$(git -C "$t" rev-parse HEAD)"
+    fi
+    OUT="${DIR}/${name}.out"
+    log="$(PATH="${SHIMS}:${PATH}" BMAD_VERSION=7.3.0 BMAD_SRC="$b" TEA_SRC="$t" \
+        BMAD_REGISTER="${reg}" OUT_DIR="${OUT}" bash "${BUILD}" 2>&1)"
+    rc=$?
+}
+refused() { # name needle: the last build exited 1, said why, left no tarball
+    check_eq "$1: exit code" "1" "${rc}"
+    check "$1: message" "$2" "${log}"
+    check_eq "$1: no tarball" "no" "$(exists "${OUT}/bmad-7.3.0-arcaven.tar.gz")"
+}
+
+# Recording shims: the build must not call any of these.
+SHIMS="${DIR}/shims"
+CALLS="${DIR}/forbidden-calls"
+mkdir -p "${SHIMS}"
+: > "${CALLS}"
+for t in npm npx node uv uvx pip pip3; do
+    printf '#!/usr/bin/env bash\necho %s >> "%s"\nexit 97\n' "$t" "${CALLS}" > "${SHIMS}/$t"
+    chmod 755 "${SHIMS}/$t"
+done
+
+# 1. The register carries a 7.3.0 direct-tree line.
+out="$(bash "${CHECK}" bmad 7.3.0 direct-tree 2>&1)"
+rc=$?
+check_eq "T1a 7.3.0 is supported on the direct-tree line" "0" "${rc}"
+check "T1b says which line" "direct-tree" "${out}"
+line='.direct_tree[] | select(.version == "7.3.0")'
+check_eq "T1c records the v7.3.0 commit, not the tag object" "8ab4695d53138a554fb473030fd11cfb47c6dafc" \
+    "$(yq -r "${line} | .upstream_commit" "${REAL_REG}" 2>/dev/null)"
+check_eq "T1d modules: founder, gds and wds left out" "core-tools,method,toolsmith,creative" \
+    "$(yq -r "${line} | .modules | join(\",\")" "${REAL_REG}" 2>/dev/null)"
+check_eq "T1e tea is pinned inside the pack" "tea v5.0.0 75dbf08cf60685582e0dfe598d56d40623754cd7" \
+    "$(yq -r "${line} | .external[] | [.module, .tag, .upstream_commit] | join(\" \")" "${REAL_REG}" 2>/dev/null)"
+check_eq "T1f 7.0.0 to 7.2.1 recorded as skipped" "7.0.0,7.0.1,7.1.0,7.2.0,7.2.1" \
+    "$(yq -r "${line} | .skipped | join(\",\")" "${REAL_REG}" 2>/dev/null)"
+
+# 2. A fixture build holds exactly the chosen skill folders.
+B="${DIR}/bmad-ok"; make_bmad "$B"; commit_tag "$B" v7.3.0
+T="${DIR}/tea-ok"; make_tea "$T"; commit_tag "$T" v5.0.0
+build ok "$B" "$T"
+check_eq "T2a build exits 0" "0" "${rc}"
+[[ "${rc}" == "0" ]] || echo "${log}" | sed 's/^/    /'
+TB="${OUT}/bmad-7.3.0-arcaven.tar.gz"
+check_eq "T2b tarball exists" "yes" "$(exists "${TB}")"
+X="${DIR}/x"; mkdir -p "$X"; tar -C "$X" -xzf "${TB}" 2>/dev/null
+R="$X/bmad-7.3.0"
+want="bmad bmad-build bmad-creative-agent-director bmad-review bmad-tea bmod-core-tools bmod-method bmod-tea "
+check_eq "T2c skill folders" "${want}" "$(ls "$R/.claude/skills" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')"
+check_eq "T2d member skill matches the tag" "yes" \
+    "$(cmp -s "$B/skills/method/bmad-build/SKILL.md" "$R/.claude/skills/bmad-build/SKILL.md" && echo yes || echo no)"
+check_eq "T2e tea skill matches the tag" "yes" \
+    "$(cmp -s "$T/skills/bmad-tea/SKILL.md" "$R/.claude/skills/bmad-tea/SKILL.md" && echo yes || echo no)"
+check_eq "T2f exec bit survives" "yes" "$([[ -x "$R/.claude/skills/bmad-build/scripts/run.py" ]] && echo yes || echo no)"
+check_eq "T2g both licence notices ship" "yes yes" "$(exists "$R/LICENSE") $(exists "$R/LICENSE.tea")"
+check_eq "T2h pack.yaml names the version" "7.3.0" "$(yq -r .version "$R/pack.yaml" 2>/dev/null)"
+check_eq "T2i pack.yaml declares no links into the store" "null null" \
+    "$(yq -r '.distribute.runtime_links' "$R/pack.yaml" 2>/dev/null) $(yq -r '.distribute.custom_bridge' "$R/pack.yaml" 2>/dev/null)"
+check_eq "T2j meta records the bmad commit" "$(git -C "$B" rev-parse HEAD)" \
+    "$(yq -r '.upstream.commit_sha' "${OUT}/install.meta.yaml" 2>/dev/null)"
+check_eq "T2k meta records the tea commit" "$(git -C "$T" rev-parse HEAD)" \
+    "$(yq -r '.upstream.external[0].commit_sha' "${OUT}/install.meta.yaml" 2>/dev/null)"
+check_eq "T2l the build says it is unsigned" "unsigned-local-build" \
+    "$(yq -r '.signing.status' "${OUT}/install.meta.yaml" 2>/dev/null)"
+check_eq "T2m file-manifest lists a captured file" "1" \
+    "$(grep -c ',\.claude/skills/bmad-build/SKILL.md$' "${OUT}/file-manifest.csv" 2>/dev/null)"
+check_eq "T2n no npm, node, uv or pip call in a successful build" "0:" "${rc}:$(tr '\n' ' ' < "${CALLS}")"
+
+# 3. Refusals. Each starts from the good fixtures with one thing wrong.
+B3="${DIR}/bmad-missing"; make_bmad "$B3"
+rm -r "${B3:?}/skills/core-tools/bmad-review"
+commit_tag "$B3" v7.3.0
+build missing "$B3" "$T"
+refused "T3a a listed skill is missing" "bmad-review"
+
+B4="${DIR}/bmad-extra"; make_bmad "$B4"; skill "$B4" skills/method/bmad-unlisted; commit_tag "$B4" v7.3.0
+build extra "$B4" "$T"
+refused "T3b an unlisted skill folder" "bmad-unlisted"
+
+B5="${DIR}/bmad-nomod"; make_bmad "$B5"
+rm -r "${B5:?}/skills/creative"
+commit_tag "$B5" v7.3.0
+build nomod "$B5" "$T"
+refused "T3c a chosen module is missing" "creative"
+
+B6="${DIR}/bmad-link"; make_bmad "$B6"
+ln -s /etc/hosts "$B6/skills/method/bmad-build/hosts"
+commit_tag "$B6" v7.3.0
+build link "$B6" "$T"
+refused "T3d a symlink in a skill folder" "symlink"
+
+B7="${DIR}/bmad-eol"; make_bmad "$B7"
+printf '*.md text eol=crlf\n' > "$B7/.gitattributes"
+commit_tag "$B7" v7.3.0
+build eol "$B7" "$T"
+refused "T3e a checked-out file differs from the tag" "differs from the tag"
+
+B8="${DIR}/bmad-dup"; make_bmad "$B8"
+record "$B8" skills/creative/bmad-review creative
+rm -r "${B8:?}/skills/creative/bmad-creative-agent-director"
+commit_tag "$B8" v7.3.0
+build dup "$B8" "$T"
+refused "T3f two modules ship one skill name" "duplicate skill"
+
+make_register "${DIR}/badpin.yaml" 0000000000000000000000000000000000000000 "$(git -C "$T" rev-parse HEAD)"
+build badpin "$B" "$T" "${DIR}/badpin.yaml"
+refused "T3g the bmad commit does not match the pin" "provenance mismatch"
+make_register "${DIR}/badtea.yaml" "$(git -C "$B" rev-parse HEAD)" 0000000000000000000000000000000000000000
+build badtea "$B" "$T" "${DIR}/badtea.yaml"
+refused "T3h the tea commit does not match the pin" "provenance mismatch"
+
+out="$(COSIGN=1 BMAD_VERSION=7.3.0 BMAD_SRC="$B" TEA_SRC="$T" OUT_DIR="${DIR}/sign.out" bash "${BUILD}" 2>&1)"
+rc=$?
+check_eq "T3i a signing build is refused: exit code" "1" "${rc}"
+check "T3i a signing build is refused: message" "unsigned" "${out}"
+
+# 4. Guards: these hold before and after this change.
+bash "${CHECK}" bmad 7.3.0 >/dev/null 2>&1
+check_eq "G1 the 6.x installer line still refuses 7.3.0" "2" "$?"
+bash "${CHECK}" bmad 6.12.4 >/dev/null 2>&1
+check_eq "G2 6.12.4 is still supported" "0" "$?"
+
+echo "${pass} passed, ${fail} failed"
+[[ "${fail}" -eq 0 ]]
