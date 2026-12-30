@@ -70,9 +70,7 @@ if [[ -n "${PACK_REVISION}" && ! "${PACK_REVISION}" =~ ^r[0-9]+$ ]]; then
     exit 1
 fi
 
-# Before anything that calls out, and with no override. A tag, a range, a "v"
-# prefix or a leading zero could still resolve to 6.x, so only an exact version
-# is read at all.
+# Before anything that calls out, and with no override. Only an exact version is read.
 num='(0|[1-9][0-9]*)'
 part="(${num}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)" # one dot-separated prerelease part
 exact="^${num}\.${num}\.${num}(-${part}(\.${part})*)?$"
