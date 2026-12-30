@@ -74,7 +74,8 @@ fi
 # prefix or a leading zero could still resolve to 6.x, so only an exact version
 # is read at all.
 num='(0|[1-9][0-9]*)'
-if [[ ! "${BMAD_VERSION}" =~ ^${num}\.${num}\.${num}(-[0-9A-Za-z.-]+)?$ ]]; then
+part="(${num}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)" # one dot-separated prerelease part
+if [[ ! "${BMAD_VERSION}" =~ ^${num}\.${num}\.${num}(-${part}(\.${part})*)?$ ]]; then
     echo "[build-bmad] REFUSED: BMAD_VERSION must be an exact X.Y.Z version (got ${BMAD_VERSION})"
     exit 1
 fi
