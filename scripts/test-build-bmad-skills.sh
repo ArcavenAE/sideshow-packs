@@ -74,6 +74,8 @@ make_tea() {
     printf 'MIT fixture licence, tea\n' > "$d/LICENSE"
     record "$d" skills/bmod-tea tea bmad-tea
     skill "$d" skills/bmad-tea
+    mkdir -p "$d/skills/bmad-tea/references"
+    printf 'tea reference\n' > "$d/skills/bmad-tea/references/notes.md"
 }
 
 # make_register <out> <bmad commit> <tea commit>
@@ -116,7 +118,7 @@ SHIMS="${DIR}/shims"
 CALLS="${DIR}/forbidden-calls"
 mkdir -p "${SHIMS}"
 : > "${CALLS}"
-for t in npm npx node uv uvx pip pip3; do
+for t in npm npx node uv uvx pip pip3 curl wget gh; do
     printf '#!/usr/bin/env bash\necho %s >> "%s"\nexit 97\n' "$t" "${CALLS}" > "${SHIMS}/$t"
     chmod 755 "${SHIMS}/$t"
 done
@@ -148,10 +150,12 @@ X="${DIR}/x"; mkdir -p "$X"; tar -C "$X" -xzf "${TB}" 2>/dev/null
 R="$X/bmad-7.3.0"
 want="bmad bmad-build bmad-creative-agent-director bmad-review bmad-tea bmod-core-tools bmod-method bmod-tea "
 check_eq "T2c skill folders" "${want}" "$(ls "$R/.claude/skills" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')"
-check_eq "T2d member skill matches the tag" "yes" \
-    "$(cmp -s "$B/skills/method/bmad-build/SKILL.md" "$R/.claude/skills/bmad-build/SKILL.md" && echo yes || echo no)"
-check_eq "T2e tea skill matches the tag" "yes" \
-    "$(cmp -s "$T/skills/bmad-tea/SKILL.md" "$R/.claude/skills/bmad-tea/SKILL.md" && echo yes || echo no)"
+# Every file of every chosen skill, not a sample: same names, same bytes.
+for src in "$B"/skills/core-tools/* "$B"/skills/method/* "$B"/skills/creative/* "$T"/skills/*; do
+    n="$(basename "${src}")"
+    check_eq "T2d ${n} matches the tag, file for file" "same" \
+        "$(diff -r "${src}" "$R/.claude/skills/${n}" >/dev/null 2>&1 && echo same || echo differs)"
+done
 check_eq "T2f exec bit survives" "yes" "$([[ -x "$R/.claude/skills/bmad-build/scripts/run.py" ]] && echo yes || echo no)"
 check_eq "T2g both licence notices ship" "yes yes" "$(exists "$R/LICENSE") $(exists "$R/LICENSE.tea")"
 check_eq "T2h pack.yaml names the version" "7.3.0" "$(yq -r .version "$R/pack.yaml" 2>/dev/null)"
@@ -165,7 +169,7 @@ check_eq "T2l the build says it is unsigned" "unsigned-local-build" \
     "$(yq -r '.signing.status' "${OUT}/install.meta.yaml" 2>/dev/null)"
 check_eq "T2m file-manifest lists a captured file" "1" \
     "$(grep -c ',\.claude/skills/bmad-build/SKILL.md$' "${OUT}/file-manifest.csv" 2>/dev/null)"
-check_eq "T2n no npm, node, uv or pip call in a successful build" "0:" "${rc}:$(tr '\n' ' ' < "${CALLS}")"
+check_eq "T2n no npm, node, uv, pip, curl, wget or gh call in a successful build" "0:" "${rc}:$(tr '\n' ' ' < "${CALLS}")"
 
 # 3. Refusals. Each starts from the good fixtures with one thing wrong.
 B3="${DIR}/bmad-missing"; make_bmad "$B3"
@@ -210,10 +214,15 @@ make_register "${DIR}/badtea.yaml" "$(git -C "$B" rev-parse HEAD)" 0000000000000
 build badtea "$B" "$T" "${DIR}/badtea.yaml"
 refused "T3h the tea commit does not match the pin" "provenance mismatch"
 
-out="$(COSIGN=1 BMAD_VERSION=7.3.0 BMAD_SRC="$B" TEA_SRC="$T" OUT_DIR="${DIR}/sign.out" bash "${BUILD}" 2>&1)"
+# The fixtures and their register are valid here, so only COSIGN can refuse.
+make_register "${DIR}/sign.yaml" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$T" rev-parse HEAD)"
+COSIGN=1 build sign "$B" "$T" "${DIR}/sign.yaml"
+refused "T3i a signing build is refused" "unsigned builds only"
+
+out="$(bash "${CHECK}" bmad 7.4.0 direct-tree 2>&1)"
 rc=$?
-check_eq "T3i a signing build is refused: exit code" "1" "${rc}"
-check "T3i a signing build is refused: message" "unsigned" "${out}"
+check_eq "T3j an unlisted version is refused on the direct-tree line: exit code" "2" "${rc}"
+check "T3j an unlisted version is refused on the direct-tree line: message" "direct-tree" "${out}"
 
 # 4. Guards: these hold before and after this change.
 bash "${CHECK}" bmad 7.3.0 >/dev/null 2>&1
