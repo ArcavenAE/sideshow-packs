@@ -19,8 +19,8 @@
 # pointing at the llm_runbook; once the bracket is extended, the next
 # run dispatches them.
 #
-# Dispatches carry expected_sha, which release-pack.yml compares with the
-# commit the pack was built from, binding the soaked git tag to the artifact.
+# Dispatches carry expected_sha. For bmad, release-pack.yml's check job
+# compares it with the commit the build itself reports.
 #
 # State: a machine-maintained ledger issue on this repo (title in
 # LEDGER_TITLE below) whose body carries a fenced JSON block:

@@ -29,9 +29,9 @@ name (`bmad-6.10.0-r2-arcaven.tar.gz`), and
 issue, per the absent-field discipline. `r<digits>` at the end of the
 tag is unambiguous against prerelease semver (`-rc.N` carries a dot).
 
-The tag triggers `.github/workflows/build-pack.yml` which builds,
-signs, and uploads the release. The workflow parses the tag at
-[`build-pack.yml:73`][1] (`PACK="${TAG%%-v*}"`, `VERSION="${TAG#*-v}"`).
+Pushing a tag starts nothing. `.github/workflows/release-pack.yml` is started
+by hand or by the intake job, from `main`, and its publish job refuses every
+pack for now.
 
 ## Release page URL
 
@@ -266,7 +266,6 @@ the 0.1.0 / 0.2.x split across the two packs.
 - `aae-orc-bgbm` — `install.meta` schema v0.2 (build env + builder
   identity + multi-backend source types).
 
-[1]: ../.github/workflows/build-pack.yml
 [2]: https://github.com/ArcavenAE/sideshow-packs/commit/e666f4f
 
 ## Latest marker policy

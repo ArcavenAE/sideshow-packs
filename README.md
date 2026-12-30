@@ -34,8 +34,7 @@ brackets (with evidence), the pipeline assumptions that define
 "supported," and the known upstream wrinkles (version-bracketed, with
 the adaptation each one required). `scripts/check-support.sh` gates
 every build on it: versions outside all validated brackets refuse to
-build unless `ALLOW_UNSUPPORTED=1` (workflow input
-`allow_unsupported`), and the refusal message points at
+build unless `ALLOW_UNSUPPORTED=1` is set locally, and the refusal message points at
 [`registry/pack-support-revalidation-runbook.md`](registry/pack-support-revalidation-runbook.md)
 — executable instructions for an LLM or human to re-validate a new
 version and extend the bracket with evidence. The register tracks

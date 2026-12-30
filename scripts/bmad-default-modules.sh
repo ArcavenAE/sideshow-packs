@@ -2,8 +2,7 @@
 # Print the bmad module composition the pack register declares, one
 # comma-separated line (default_modules in registry/bmad-pack-support.yaml).
 # build-bmad.sh uses it when BMAD_MODULES is unset or empty, so a local build
-# ships the same composition as CI (build-pack.yml reads the same key) and the
-# published pack. Fails if the register is missing or declares none.
+# ships the same composition as the published pack. Fails if the register is missing or declares none.
 #
 #   scripts/bmad-default-modules.sh [register-file]
 set -euo pipefail

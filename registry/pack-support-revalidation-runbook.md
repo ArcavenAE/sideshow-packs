@@ -116,14 +116,12 @@ In `registry/<pack>-pack-support.yaml`:
 
 ## Step 5 — Decide on publish
 
-Bracket extended ≠ release published. Publishing (tag push → sign +
-attest + GitHub Release) is a separate, deliberate act after content
-review. Never publish from an `ALLOW_UNSUPPORTED` build.
+Bracket extended ≠ release published. Publishing is a separate, deliberate
+act after content review; `release-pack.yml` refuses every pack for now. Never publish from an `ALLOW_UNSUPPORTED` build.
 
 ## If the user wants best-effort WITHOUT revalidation
 
-Set `ALLOW_UNSUPPORTED=1` (or workflow input `allow_unsupported=true`).
-The build proceeds; the register is not extended; the artifact's
+Set `ALLOW_UNSUPPORTED=1` for a local build. The build proceeds; the register is not extended; the artifact's
 provenance will not claim validated support. State plainly in any
 handoff that the artifact is best-effort against an unvalidated
 upstream version, and list which assumptions were NOT verified.
