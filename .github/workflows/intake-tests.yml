@@ -72,3 +72,6 @@ jobs:
 
       - name: Run cap-pin tests
         run: bash scripts/test-cap-pin.sh
+
+      - name: Run bmad 7.x capture tests
+        run: bash scripts/test-build-bmad-skills.sh
