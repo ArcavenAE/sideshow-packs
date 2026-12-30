@@ -75,7 +75,9 @@ fi
 # is read at all.
 num='(0|[1-9][0-9]*)'
 part="(${num}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)" # one dot-separated prerelease part
-if [[ ! "${BMAD_VERSION}" =~ ^${num}\.${num}\.${num}(-${part}(\.${part})*)?$ ]]; then
+exact="^${num}\.${num}\.${num}(-${part}(\.${part})*)?$"
+# The subshell keeps LC_ALL=C to this match, so the ranges mean ASCII only.
+if ! (LC_ALL=C; [[ "${BMAD_VERSION}" =~ ${exact} ]]); then
     echo "[build-bmad] REFUSED: BMAD_VERSION must be an exact X.Y.Z version (got ${BMAD_VERSION})"
     exit 1
 fi
