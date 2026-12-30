@@ -76,8 +76,19 @@ fi
 num='(0|[1-9][0-9]*)'
 part="(${num}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)" # one dot-separated prerelease part
 exact="^${num}\.${num}\.${num}(-${part}(\.${part})*)?$"
-# The subshell keeps LC_ALL=C to this match, so the ranges mean ASCII only.
-if ! (LC_ALL=C; [[ "${BMAD_VERSION}" =~ ${exact} ]]); then
+
+# npm's limits (node-semver): 256 characters in all, and each of the three main
+# numbers up to 9007199254740991. Digits are counted before any comparison, so a
+# long number cannot overflow shell arithmetic.
+within_limits() {
+    local n main="${BMAD_VERSION%%-*}"
+    for n in ${main//./ }; do
+        (( ${#n} < 16 || (${#n} == 16 && n <= 9007199254740991) )) || return 1
+    done
+}
+
+# The subshell keeps LC_ALL=C to this check, so ranges and lengths mean bytes.
+if ! (LC_ALL=C; (( ${#BMAD_VERSION} <= 256 )) && [[ "${BMAD_VERSION}" =~ ${exact} ]] && within_limits); then
     echo "[build-bmad] REFUSED: BMAD_VERSION must be an exact X.Y.Z version (got ${BMAD_VERSION})"
     exit 1
 fi
