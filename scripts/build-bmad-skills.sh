@@ -196,6 +196,12 @@ for ((i = 0; i < EXTERNAL_COUNT; i++)); do
         '. + [{module: $m, repo: $r, tag: $t, commit_sha: $c, src_override: $o}]' <<<"${EXTERNAL_JSON}")"
 done
 
+# Recorded edits to upstream bytes, made after every file was checked against
+# the tag. The manifests below are computed over the result.
+PATCH_RECORD="${WORK}/patches.json"
+python3 -I "${SCRIPT_DIR}/patch-party-stale-scripts.py" \
+    --pack-stage "${STAGE}" --version "${VERSION}" --record "${PATCH_RECORD}"
+
 # No distribute block: `bmad setup` writes under a project's _bmad/, so this
 # pack must not link anything there into the store.
 cat > "${STAGE}/pack.yaml" <<YAML
@@ -204,6 +210,7 @@ name: bmad
 version: ${VERSION}
 schema_version: 0.3.0
 YAML
+yq -p json -o yaml '{"patches": .}' "${PATCH_RECORD}" >> "${STAGE}/pack.yaml"
 
 bash "${SCRIPT_DIR}/write-exec-manifest.sh" "${STAGE}" "${OUT_DIR}/exec-manifest.txt"
 
@@ -229,6 +236,7 @@ jq -n \
     --arg commit "${BMAD_COMMIT}" \
     --argjson src_override "$(override_json "${BMAD_SRC}" "${CANONICAL_SRC}")" \
     --argjson external "${EXTERNAL_JSON}" \
+    --argjson patches "$(cat "${PATCH_RECORD}")" \
     --arg modules "$(printf '%s' "${MODULES}" | tr '\n' ',')" \
     --argjson skills "$(find "${SKILLS}" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" \
     --argjson files "$(wc -l < "${OUT_DIR}/file-manifest.csv" | tr -d ' ')" \
@@ -244,6 +252,7 @@ jq -n \
       upstream: {repo: $repo, tag: ("v" + $version), commit_sha: $commit,
                  src_override: $src_override, external: $external},
       acquisition: {method: "direct-tree"},
+      patches: $patches,
       content: {modules: ($modules | split(",")), skill_count: $skills, file_count: $files},
       artifact: {tarball: $tarball, tarball_sha256: $tarball_sha,
                  file_manifest_sha256: $file_sha, exec_manifest_sha256: $exec_sha},
