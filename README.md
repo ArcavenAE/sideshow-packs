@@ -91,13 +91,11 @@ version, its 6.3.0 default included. Published 6.x packs stay usable.
 
 ## CI build
 
-Triggered by:
-
-- Manual dispatch with inputs: pack name + version.
-- Push of a version tag matching `<pack>-v<semver>`.
-
-See `.github/workflows/build-pack.yml`. Signing uses cosign keyless
-OIDC via GitHub Actions — no keys to rotate.
+`.github/workflows/release-pack.yml` runs from `main` only, started by hand or
+by the intake job; a tag push starts nothing. It builds, checks, tests, signs
+and publishes in separate jobs, each with only the permissions it needs. For
+now it signs only the small `testpack`, from a run started by hand, and
+publishes no pack.
 
 ## Related orchestrator issues
 

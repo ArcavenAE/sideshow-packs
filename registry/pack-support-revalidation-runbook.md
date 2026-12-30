@@ -56,17 +56,17 @@ Check each `pipeline_assumptions` entry explicitly:
 
 ## Step 2 — Test-build without publishing
 
-Dispatch the pipeline with signing and publishing OFF:
+Start the pipeline from `main` with signing and publishing off:
 
 ```sh
-gh workflow run build-pack.yml -R ArcavenAE/sideshow-packs \
-  -f pack=<pack> -f version=<NEW_VERSION> -f pins=auto \
+gh workflow run release-pack.yml -R ArcavenAE/sideshow-packs \
+  -f pack=<pack> -f version=<NEW_VERSION> \
   -f sign=false -f publish=false
 ```
 
-(If the register gate blocks CI, this is the one sanctioned use of
-`allow_unsupported=true` / `ALLOW_UNSUPPORTED=1` — a revalidation
-test-build with publish=false.)
+The build reads versions, pinned commits and modules from the register at the
+run's own commit, so the register change lands first. The workflow has no
+`pins` or `allow_unsupported` input.
 
 On failure: read the run's `installer.stderr` capture, map the failure
 to the assumption it violates, and adapt `scripts/build-<pack>.sh`

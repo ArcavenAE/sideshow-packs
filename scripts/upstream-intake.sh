@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # upstream-intake.sh: detect new upstream releases, soak them, verify
 # tag-SHA stability across the soak window, then dispatch
-# build-pack.yml per eligible version. bd: aae-orc-4t1k.
+# release-pack.yml per eligible version, asking for no signature and no
+# release. No bmad 6.x version is ever dispatched. bd: aae-orc-4t1k.
 #
 # Deliberately does NOT follow upstream closely. A release younger
 # than SOAK_HOURS is only observed (its tag SHA is recorded), never
@@ -18,9 +19,8 @@
 # pointing at the llm_runbook; once the bracket is extended, the next
 # run dispatches them.
 #
-# Dispatches carry expected_sha, which build-bmad.sh verifies against
-# the npm package's gitHead before running the installer, binding the
-# soaked git tag to the artifact actually consumed.
+# Dispatches carry expected_sha, which release-pack.yml compares with the
+# commit the pack was built from, binding the soaked git tag to the artifact.
 #
 # State: a machine-maintained ledger issue on this repo (title in
 # LEDGER_TITLE below) whose body carries a fenced JSON block:
@@ -239,27 +239,12 @@ save_obs() { # json
     fi
 }
 
-# --- Composition policy ------------------------------------------------
-# Per-rung module composition, matching the 2026-07-12 expanded
-# re-issue (commit b4cfe32): bmb enters at 6.4.0, wds at 6.7.0.
-# When the pack-support schema grows version_scheme/composition blocks
-# (aae-orc-zb12), this moves into the register.
-modules_for() {
-    local v="$1"
-    # Only bmad is composed from modules.
-    [[ "${PACK}" == "bmad" ]] || return 0
-    if semver_ge "$v" "6.7.0"; then echo "bmm,cis,gds,tea,bmb,wds"
-    elif semver_ge "$v" "6.4.0"; then echo "bmm,cis,gds,tea,bmb"
-    else echo "bmm,cis,gds,tea"; fi
-}
-
 # --- Support bracket ---------------------------------------------------
 
 BRACKETS_JSON="$(yq -o json '.validated' "${REGISTRY_FILE}")"
 VERIFIED_PINS_JSON="$(yq -o json '.verified_pins // []' "${REGISTRY_FILE}")"
-# Explicit pins the register records for a version, or nothing. A value that
-# is not a comma list of code=tag pairs is treated as absent, so a malformed
-# register entry can never reach the dispatch as an argument.
+# A version is dispatched only when the register records verified pins for it.
+# A value that is not a comma list of code=tag pairs is treated as absent.
 verified_pins_for() { # version -> pins on stdout, exit 1 when none
     local p
     p="$(jq -r --arg v "$1" '[.[] | select(.version == $v) | .pins] | first // empty' <<< "${VERIFIED_PINS_JSON}")"
@@ -343,6 +328,10 @@ for ver in ${MISSING}; do
         continue
     fi
 
+    # bmad 6.x builds are refused by the build script, so none is started or promised.
+    not_built=0
+    [[ "${PACK}" == "bmad" ]] && ! semver_ge "${ver}" "7.0.0" && not_built=1
+
     obs_sha="$(jq -r --arg v "$ver" '.[$v].sha // empty' <<< "${OBS}")"
     obs_seen="$(jq -r --arg v "$ver" '.[$v].first_seen // empty' <<< "${OBS}")"
 
@@ -358,6 +347,7 @@ for ver in ${MISSING}; do
         log "${ver}: REFUSED, tag SHA changed during soak (${obs_sha:0:12} -> ${sha_now:0:12})"
         after="the next scheduled run after the restarted window packages it"
         (( REPORT_ONLY )) && after="after the restarted window, ${HAND_BUILD}"
+        (( not_built )) && after="bmad 6.x is not built, so no build follows"
         ensure_issue \
             "$(drift_title "${ver}")" \
             "The upstream tag \`${tag}\` on ${UPSTREAM} resolved to \`${obs_sha}\` when first observed (${obs_seen}) and now resolves to \`${sha_now}\`. This looks like a retag or force-push. Packaging is refused and the version stays quarantined while this issue is open; the soak restarts against the new SHA. If the retag is legitimate, close this issue; ${after}. bd: aae-orc-4t1k."
@@ -386,9 +376,11 @@ for ver in ${MISSING}; do
         log "${ver}: soaked + sha stable, but outside the validated support bracket"
         after="the next scheduled run will then dispatch the build"
         (( REPORT_ONLY )) && after="${HAND_BUILD}"
+        next="Follow \`registry/pack-support-revalidation-runbook.md\` to re-verify the pipeline assumptions and extend the bracket; ${after}."
+        (( not_built )) && next="bmad 6.x is not built, so no build follows."
         ensure_issue \
             "upstream-intake: ${PACK} ${ver} is outside the validated support bracket" \
-            "Upstream ${UPSTREAM} published \`${tag}\` (${published_at}); it has soaked ${published_age_h}h with a stable SHA (\`${sha_now}\`) and is ready to package, but it falls outside every validated bracket in \`registry/${PACK}-pack-support.yaml\`. Follow \`registry/pack-support-revalidation-runbook.md\` to re-verify the pipeline assumptions and extend the bracket; ${after}. bd: aae-orc-4t1k."
+            "Upstream ${UPSTREAM} published \`${tag}\` (${published_at}); it has soaked ${published_age_h}h with a stable SHA (\`${sha_now}\`) and is ready to package, but it falls outside every validated bracket in \`registry/${PACK}-pack-support.yaml\`. ${next} bd: aae-orc-4t1k."
         continue
     fi
 
@@ -400,7 +392,12 @@ for ver in ${MISSING}; do
         continue
     fi
 
-    if ! pins="$(verified_pins_for "${ver}")"; then
+    if (( not_built )); then
+        log "${ver}: soaked + sha stable, in bracket, but bmad 6.x is not built; nothing dispatched"
+        continue
+    fi
+
+    if ! verified_pins_for "${ver}" >/dev/null; then
         log "${ver}: soaked + sha stable, in bracket, but the register records no verified pins (verified_pins in registry/${PACK}-pack-support.yaml); skipping, nothing dispatched"
         continue
     fi
@@ -410,16 +407,13 @@ for ver in ${MISSING}; do
         continue
     fi
 
-    mods="$(modules_for "${ver}")"
-    log "$(dryrun_prefix)dispatch build-pack.yml: pack=${PACK} version=${ver} modules=${mods} pins=${pins} sign=true publish=true expected_sha=${sha_now}"
+    log "$(dryrun_prefix)dispatch release-pack.yml: pack=${PACK} version=${ver} sign=false publish=false expected_sha=${sha_now}"
     if [[ "${DRY_RUN}" != "1" ]]; then
-        gh workflow run build-pack.yml -R "${REPO}" \
+        gh workflow run release-pack.yml -R "${REPO}" \
             -f pack="${PACK}" \
             -f version="${ver}" \
-            -f modules="${mods}" \
-            -f pins="${pins}" \
-            -f sign=true \
-            -f publish=true \
+            -f sign=false \
+            -f publish=false \
             -f expected_sha="${sha_now}"
     fi
     DISPATCHED=$((DISPATCHED + 1))

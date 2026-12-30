@@ -8,6 +8,7 @@ on:
     paths:
       - 'scripts/**'
       - '.github/workflows/upstream-intake.yml'
+      - '.github/workflows/release-pack.yml'
       - '.github/workflows/intake-tests.yml'
       - 'registry/bmad-pack-support.yaml'
   workflow_dispatch:
@@ -32,8 +33,15 @@ jobs:
         run: |
           sudo wget -qO /usr/local/bin/yq \
             https://github.com/mikefarah/yq/releases/download/v4.53.2/yq_linux_amd64
+          echo "d56bf5c6819e8e696340c312bd70f849dc1678a7cda9c2ad63eebd906371d56b  /usr/local/bin/yq" | sha256sum -c
           sudo chmod +x /usr/local/bin/yq
           yq --version
+
+      - name: Run workflow checks
+        run: bash scripts/test-release-workflows.sh
+
+      - name: Run release script tests
+        run: bash scripts/test-release-pack.sh
 
       - name: Run scenario tests
         run: bash scripts/test-upstream-intake.sh
