@@ -56,6 +56,7 @@ exact='exact X\.Y\.Z version'
 refused "a dist-tag is refused" "$exact" BMAD_VERSION=latest ALLOW_UNSUPPORTED=1
 refused "a range is refused" "$exact" BMAD_VERSION=^6 ALLOW_UNSUPPORTED=1
 refused "a v prefix is refused" "$exact" BMAD_VERSION=v6.12.4 ALLOW_UNSUPPORTED=1
+refused "a leading zero is refused" "$exact" BMAD_VERSION=06.12.4 ALLOW_UNSUPPORTED=1
 
 # Control, passing before and after: another major is not caught by this rule
 # and still reaches the installer (the stand-in).
