@@ -138,6 +138,10 @@ check_eq "T1e tea is pinned inside the pack" "tea v5.0.0 75dbf08cf60685582e0dfe5
 check_eq "T1f 7.0.0 to 7.2.1 recorded as skipped" "7.0.0,7.0.1,7.1.0,7.2.0,7.2.1" \
     "$(yq -r "${line} | .skipped | join(\",\")" "${REAL_REG}" 2>/dev/null)"
 
+check_eq "T1g a change to the register alone runs these tests" "yes" \
+    "$(yq -r '.on.pull_request.paths[]' "${ROOT}/.github/workflows/intake-tests.yml" 2>/dev/null |
+        grep -qxF 'registry/bmad-pack-support.yaml' && echo yes || echo no)"
+
 # 2. A fixture build holds exactly the chosen skill folders.
 B="${DIR}/bmad-ok"; make_bmad "$B"; commit_tag "$B" v7.3.0
 T="${DIR}/tea-ok"; make_tea "$T"; commit_tag "$T" v5.0.0
@@ -170,6 +174,23 @@ check_eq "T2l the build says it is unsigned" "unsigned-local-build" \
 check_eq "T2m file-manifest lists a captured file" "1" \
     "$(grep -c ',\.claude/skills/bmad-build/SKILL.md$' "${OUT}/file-manifest.csv" 2>/dev/null)"
 check_eq "T2n no npm, node, uv, pip, curl, wget or gh call in a successful build" "0:" "${rc}:$(tr '\n' ' ' < "${CALLS}")"
+
+# The notices take their modes from the tag, not from the caller's umask.
+mode_of() { python3 -I -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$1" 2>/dev/null; }
+umask_was="$(umask)"
+umask 077
+build tight "$B" "$T"
+umask "${umask_was}"
+XT="${DIR}/x-tight"; mkdir -p "${XT}"; tar -C "${XT}" -xpzf "${OUT}/bmad-7.3.0-arcaven.tar.gz" 2>/dev/null
+check_eq "T2o both licence notices keep the tag's mode under umask 077" "644 644" \
+    "$(mode_of "${XT}/bmad-7.3.0/LICENSE") $(mode_of "${XT}/bmad-7.3.0/LICENSE.tea")"
+
+# An explicit empty external list means no external modules.
+make_register "${DIR}/noext.yaml" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$T" rev-parse HEAD)"
+yq -i '.direct_tree[0].external = []' "${DIR}/noext.yaml"
+build noext "$B" "$T" "${DIR}/noext.yaml"
+check_eq "G3 external: [] is allowed" "0:0" \
+    "${rc}:$(yq -r '.upstream.external | length' "${OUT}/install.meta.yaml" 2>/dev/null)"
 
 # 3. Refusals. Each starts from the good fixtures with one thing wrong.
 B3="${DIR}/bmad-missing"; make_bmad "$B3"
@@ -218,6 +239,34 @@ refused "T3h the tea commit does not match the pin" "provenance mismatch"
 make_register "${DIR}/sign.yaml" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$T" rev-parse HEAD)"
 COSIGN=1 build sign "$B" "$T" "${DIR}/sign.yaml"
 refused "T3i a signing build is refused" "unsigned builds only"
+
+# A checkout that alters a licence notice leaves every skill file unchanged.
+B9="${DIR}/bmad-lic"; make_bmad "$B9"
+printf 'LICENSE text eol=crlf\n' > "$B9/.gitattributes"
+commit_tag "$B9" v7.3.0
+build lic "$B9" "$T"
+refused "T3k a checked-out LICENSE differs from the tag" "differs from the tag: LICENSE"
+T9="${DIR}/tea-lic"; make_tea "$T9"
+printf 'LICENSE text eol=crlf\n' > "$T9/.gitattributes"
+commit_tag "$T9" v5.0.0
+build tealic "$B" "$T9"
+refused "T3l a checked-out tea LICENSE differs from the tag" "differs from the tag: LICENSE.tea"
+
+# bad_register <case> <yq edit> <needle> <name>: a list the script would skip.
+bad_register() {
+    make_register "${DIR}/$1.yaml" "$(git -C "$B" rev-parse HEAD)" "$(git -C "$T" rev-parse HEAD)"
+    yq -i "$2" "${DIR}/$1.yaml"
+    build "$1" "$B" "$T" "${DIR}/$1.yaml"
+    refused "$4" "$3"
+}
+bad_register mod-empty '.direct_tree[0].modules = []' \
+    "has no modules list" "T3m an empty modules list"
+bad_register mod-missing 'del(.direct_tree[0].modules)' \
+    "has no modules list" "T3n a missing modules list"
+bad_register mod-typo '.direct_tree[0].module = .direct_tree[0].modules | del(.direct_tree[0].modules)' \
+    "has no modules list" "T3o a misspelled modules key"
+bad_register ext-missing 'del(.direct_tree[0].external)' \
+    "has no external list" "T3p a missing external key"
 
 out="$(bash "${CHECK}" bmad 7.4.0 direct-tree 2>&1)"
 rc=$?
