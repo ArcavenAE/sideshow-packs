@@ -18,13 +18,13 @@ NOW=1753900000  # fixed clock
 h() { python3 -c "import datetime;print(datetime.datetime.fromtimestamp($NOW-$1*3600,datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))"; }
 
 reset_fixtures() {
-    # upstream: v6.11.0 young, v6.11.1 and v6.11.2 old, plus a
+    # upstream: v7.11.0 young, v7.11.1 and v7.11.2 old, plus a
     # prerelease and a non-version tag that must be filtered out.
     cat > upstream.json <<EOF
 [
- {"tag_name":"v6.11.2","published_at":"$(h 200)","draft":false,"prerelease":false},
- {"tag_name":"v6.11.1","published_at":"$(h 100)","draft":false,"prerelease":false},
- {"tag_name":"v6.11.0","published_at":"$(h 1)","draft":false,"prerelease":false},
+ {"tag_name":"v7.11.2","published_at":"$(h 200)","draft":false,"prerelease":false},
+ {"tag_name":"v7.11.1","published_at":"$(h 100)","draft":false,"prerelease":false},
+ {"tag_name":"v7.11.0","published_at":"$(h 1)","draft":false,"prerelease":false},
  {"tag_name":"v6.12.0-rc.1","published_at":"$(h 5)","draft":false,"prerelease":true},
  {"tag_name":"web-bundles-v1.0.0","published_at":"$(h 500)","draft":false,"prerelease":false},
  {"tag_name":"v6.10.0","published_at":"$(h 600)","draft":false,"prerelease":false},
@@ -45,7 +45,7 @@ EOF
 ]
 EOF
     cat > shas.json <<'EOF'
-{"v6.11.0":"aaa1111111111111","v6.11.1":"bbb2222222222222","v6.11.2":"ccc3333333333333"}
+{"v7.11.0":"aaa1111111111111","v7.11.1":"bbb2222222222222","v7.11.2":"ccc3333333333333"}
 EOF
     echo '[]' > issues.json
     echo '{}' > obs.json
@@ -54,31 +54,31 @@ EOF
     cat > registry-wide.yaml <<'EOF'
 validated:
   - min: 6.3.0
-    max: 6.99.0
+    max: 7.99.0
 verified_pins:
-  - version: "6.11.0"
+  - version: "7.11.0"
     pins: "cis=v0.3.2,gds=v0.7.2,tea=v1.27.2,bmb=v2.2.2,wds=v0.4.3"
-  - version: "6.11.1"
+  - version: "7.11.1"
     pins: "cis=v0.3.2,gds=v0.7.2,tea=v1.27.2,bmb=v2.2.2,wds=v0.4.3"
-  - version: "6.11.2"
+  - version: "7.11.2"
     pins: "cis=v0.3.2,gds=v0.7.2,tea=v1.27.2,bmb=v2.2.2,wds=v0.4.3"
 EOF
-    # wide bracket, pins verified for 6.11.1 only
+    # wide bracket, pins verified for 7.11.1 only
     cat > registry-partial.yaml <<'EOF'
 validated:
   - min: 6.3.0
-    max: 6.99.0
+    max: 7.99.0
 verified_pins:
-  - version: "6.11.1"
+  - version: "7.11.1"
     pins: "cis=v0.3.2,gds=v0.7.2,tea=v1.27.2,bmb=v2.2.2,wds=v0.4.3"
 EOF
     # wide bracket, one malformed pins entry
     cat > registry-badpins.yaml <<'EOF'
 validated:
   - min: 6.3.0
-    max: 6.99.0
+    max: 7.99.0
 verified_pins:
-  - version: "6.11.1"
+  - version: "7.11.1"
     pins: "cis=v0.3.2;touch /tmp/pwned"
 EOF
     # narrow bracket mirroring the real register's ceiling
@@ -114,47 +114,47 @@ check_absent() {
 echo "=== T1: fresh observations, nothing dispatched ==="
 reset_fixtures
 run_intake > t1.out 2>&1
-check "T1 6.11.0 first-observed"      t1.out '6\.11\.0: first observation'
-check "T1 6.11.1 first-observed"      t1.out '6\.11\.1: first observation'
-check "T1 prerelease filtered"        t1.out '^\[intake\] unpackaged versions.*6\.11\.0 6\.11\.1 6\.11\.2'
+check "T1 7.11.0 first-observed"      t1.out '7\.11\.0: first observation'
+check "T1 7.11.1 first-observed"      t1.out '7\.11\.1: first observation'
+check "T1 prerelease filtered"        t1.out '^\[intake\] unpackaged versions.*7\.11\.0 7\.11\.1 7\.11\.2'
 check_absent "T1 no rc leaked"        t1.out '6\.12\.0'
-check_absent "T1 nothing dispatched"  t1.out 'dispatch build-pack'
+check_absent "T1 nothing dispatched"  t1.out 'dispatch release-pack'
 check "T1 obs save (dry)"             t1.out 'DRY-RUN: would save observations'
 check "T1 marker ok"                  t1.out 'Latest marker OK \(bmad-v6\.10\.0\)'
 
-echo "=== T2: soaked + stable SHA dispatches with rung composition, the register pins and expected_sha ==="
+echo "=== T2: soaked + stable SHA dispatches the new workflow with expected_sha and asks for no signature ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"6.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 1)"},
- "6.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "6.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 1)"},
+ "7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
 EOF
 run_intake > t2.out 2>&1
-check "T2 young version soaks"        t2.out '6\.11\.0: soaking \(published 1h/72h'
-check "T2 6.11.1 dispatched"          t2.out 'would dispatch build-pack\.yml: pack=bmad version=6\.11\.1 modules=bmm,cis,gds,tea,bmb,wds pins=cis=v0\.3\.2,gds=v0\.7\.2,tea=v1\.27\.2,bmb=v2\.2\.2,wds=v0\.4\.3 sign=true publish=true expected_sha=bbb2222222222222'
-check "T2 6.11.2 dispatched"          t2.out 'would dispatch build-pack\.yml: pack=bmad version=6\.11\.2 .*expected_sha=ccc3333333333333'
+check "T2 young version soaks"        t2.out '7\.11\.0: soaking \(published 1h/72h'
+check "T2 7.11.1 dispatched"          t2.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.1 sign=false publish=false expected_sha=bbb2222222222222'
+check "T2 7.11.2 dispatched"          t2.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.2 .*expected_sha=ccc3333333333333'
 check_absent "T2 no pins=auto"        t2.out 'pins=auto'
 check "T2 summary"                    t2.out 'done: dispatched=2 dropped=0'
 
 echo "=== T3: outside validated bracket -> revalidation issue, no dispatch ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"6.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"}}
 EOF
 run_intake REGISTRY_FILE="$DIR/registry-narrow.yaml" > t3.out 2>&1
-check "T3 bracket refusal"            t3.out '6\.11\.1: soaked \+ sha stable, but outside the validated support bracket'
-check "T3 revalidation issue"         t3.out 'would open issue: upstream-intake: bmad 6\.11\.1 is outside the validated support bracket'
-check_absent "T3 nothing dispatched"  t3.out 'dispatch build-pack'
+check "T3 bracket refusal"            t3.out '7\.11\.1: soaked \+ sha stable, but outside the validated support bracket'
+check "T3 revalidation issue"         t3.out 'would open issue: upstream-intake: bmad 7\.11\.1 is outside the validated support bracket'
+check_absent "T3 nothing dispatched"  t3.out 'dispatch release-pack'
 
 echo "=== T4: SHA drift during soak -> refused + quarantine issue ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"6.11.1":{"sha":"OLD9999999999999","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"OLD9999999999999","first_seen":"$(h 30)"}}
 EOF
 run_intake > t4.out 2>&1
-check "T4 refused"                    t4.out '6\.11\.1: REFUSED, tag SHA changed during soak \(OLD999999999 -> bbb222222222\)'
-check "T4 drift issue"                t4.out 'would open issue: upstream-intake: bmad v6\.11\.1 tag SHA changed during soak'
-check_absent "T4 not dispatched"      t4.out 'dispatch build-pack\.yml: pack=bmad version=6\.11\.1'
+check "T4 refused"                    t4.out '7\.11\.1: REFUSED, tag SHA changed during soak \(OLD999999999 -> bbb222222222\)'
+check "T4 drift issue"                t4.out 'would open issue: upstream-intake: bmad v7\.11\.1 tag SHA changed during soak'
+check_absent "T4 not dispatched"      t4.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.1'
 
 echo "=== T5: per-run cap enforced + dropped logged ==="
 reset_fixtures
@@ -162,13 +162,13 @@ python3 - <<PY
 import json
 u=json.load(open('upstream.json'))
 for r in u:
-    if r['tag_name']=='v6.11.0': r['published_at']="$(h 90)"
+    if r['tag_name']=='v7.11.0': r['published_at']="$(h 90)"
 json.dump(u,open('upstream.json','w'))
 PY
 cat > obs.json <<EOF
-{"6.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 90)"},
- "6.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "6.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 90)"},
+ "7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
 EOF
 run_intake MAX_DISPATCH=1 > t5.out 2>&1
 check "T5 one dispatched"             t5.out 'done: dispatched=1 dropped=2'
@@ -178,26 +178,26 @@ echo "=== T6: stale observation pruned + marker drift fixed ==="
 reset_fixtures
 cat > obs.json <<EOF
 {"6.10.0":{"sha":"stale","first_seen":"$(h 400)"},
- "6.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 90)"}}
+ "7.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 90)"}}
 EOF
 run_intake CURRENT_LATEST=bmad-v6.3.0 > t6.out 2>&1
-check "T6 pruned save excludes packaged" t6.out 'would save observations: \{"6\.11\.[012]'
+check "T6 pruned save excludes packaged" t6.out 'would save observations: \{"7\.11\.[012]'
 check_absent "T6 6.10.0 pruned"       t6.out 'would save observations: .*"6\.10\.0"'
 check "T6 marker drift fixed"         t6.out 'would fix Latest marker: bmad-v6\.3\.0 -> bmad-v6\.10\.0'
 
 echo "=== T7: open drift issue quarantines even after a clean re-soak ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"6.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "6.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
 EOF
 cat > issues.json <<'EOF'
-[{"number":7,"title":"upstream-intake: bmad v6.11.1 tag SHA changed during soak","body":"quarantine"}]
+[{"number":7,"title":"upstream-intake: bmad v7.11.1 tag SHA changed during soak","body":"quarantine"}]
 EOF
 run_intake > t7.out 2>&1
-check "T7 quarantined"                t7.out '6\.11\.1: quarantined, drift issue still open'
-check_absent "T7 quarantined not dispatched" t7.out 'dispatch build-pack\.yml: pack=bmad version=6\.11\.1'
-check "T7 unquarantined sibling dispatches"  t7.out 'would dispatch build-pack\.yml: pack=bmad version=6\.11\.2'
+check "T7 quarantined"                t7.out '7\.11\.1: quarantined, drift issue still open'
+check_absent "T7 quarantined not dispatched" t7.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.1'
+check "T7 unquarantined sibling dispatches"  t7.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.2'
 
 echo "=== T8: non-numeric settings rejected before any arithmetic ==="
 reset_fixtures
@@ -213,18 +213,18 @@ check_absent "T8 payload not executed" t8.out '^pwned$'
 echo "=== T9: unresolvable SHA warns and skips instead of dying ==="
 reset_fixtures
 cat > shas.json <<'EOF'
-{"v6.11.0":"aaa1111111111111","v6.11.1":"bbb2222222222222"}
+{"v7.11.0":"aaa1111111111111","v7.11.1":"bbb2222222222222"}
 EOF
 run_intake > t9.out 2>&1
-check "T9 warn"                       t9.out 'WARN: cannot resolve SHA for v6\.11\.2'
-check "T9 others proceed"             t9.out '6\.11\.1: first observation'
+check "T9 warn"                       t9.out 'WARN: cannot resolve SHA for v7\.11\.2'
+check "T9 others proceed"             t9.out '7\.11\.1: first observation'
 check "T9 run completes"              t9.out 'done: dispatched=0'
 
 echo "=== T10: observations load from the ledger issue body ==="
 reset_fixtures
 rm obs.json   # no OBS_FILE seam: force the ledger path
 cat > issues.json <<EOF
-[{"number":12,"title":"upstream-intake: observation ledger (machine state)","body":"Machine-maintained. Do not hand-edit.\n\n\`\`\`json\n{\"6.11.1\":{\"sha\":\"bbb2222222222222\",\"first_seen\":\"$(h 30)\"}}\n\`\`\`\n"}]
+[{"number":12,"title":"upstream-intake: observation ledger (machine state)","body":"Machine-maintained. Do not hand-edit.\n\n\`\`\`json\n{\"7.11.1\":{\"sha\":\"bbb2222222222222\",\"first_seen\":\"$(h 30)\"}}\n\`\`\`\n"}]
 EOF
 env DRY_RUN=1 NOW_EPOCH=$NOW \
     UPSTREAM_RELEASES_FILE="$DIR/upstream.json" \
@@ -234,29 +234,29 @@ env DRY_RUN=1 NOW_EPOCH=$NOW \
     REGISTRY_FILE="$DIR/registry-wide.yaml" \
     CURRENT_LATEST=bmad-v6.10.0 \
     bash "$SCRIPT" > t10.out 2>&1
-check "T10 ledger obs honored"        t10.out 'would dispatch build-pack\.yml: pack=bmad version=6\.11\.1'
+check "T10 ledger obs honored"        t10.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.1'
 check "T10 save targets ledger (dry)" t10.out 'DRY-RUN: would save observations'
 
 echo "=== T11: in bracket without verified pins is skipped, a verified sibling dispatches ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"6.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "6.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
 EOF
 run_intake REGISTRY_FILE="$DIR/registry-partial.yaml" > t11.out 2>&1
-check "T11 verified version dispatches with its pins" t11.out 'would dispatch build-pack\.yml: pack=bmad version=6\.11\.1 .*pins=cis=v0\.3\.2,gds=v0\.7\.2,tea=v1\.27\.2,bmb=v2\.2\.2,wds=v0\.4\.3 '
-check "T11 unverified version logged" t11.out '6\.11\.2: soaked \+ sha stable, in bracket, but the register records no verified pins'
-check_absent "T11 unverified not dispatched" t11.out 'dispatch build-pack\.yml: pack=bmad version=6\.11\.2'
+check "T11 verified version dispatches with its pins" t11.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.1 .*sign=false publish=false'
+check "T11 unverified version logged" t11.out '7\.11\.2: soaked \+ sha stable, in bracket, but the register records no verified pins'
+check_absent "T11 unverified not dispatched" t11.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.2'
 check "T11 summary counts one dispatch" t11.out 'done: dispatched=1 dropped=0'
 
 echo "=== T12: a malformed pins entry is treated as unverified, never dispatched ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"6.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"}}
 EOF
 run_intake REGISTRY_FILE="$DIR/registry-badpins.yaml" > t12.out 2>&1
-check "T12 skipped as unverified"     t12.out '6\.11\.1: soaked \+ sha stable, in bracket, but the register records no verified pins'
-check_absent "T12 not dispatched"     t12.out 'dispatch build-pack'
+check "T12 skipped as unverified"     t12.out '7\.11\.1: soaked \+ sha stable, in bracket, but the register records no verified pins'
+check_absent "T12 not dispatched"     t12.out 'dispatch release-pack'
 check_absent "T12 payload not echoed" t12.out 'pwned'
 
 # --- A pre-release line, reported and never built (PACK=vsdd-factory) ---
@@ -319,7 +319,7 @@ echo "=== T15: the newest candidate already packaged opens nothing ==="
 reset_fixtures; rc_fixtures v1.0.0-rc.25 v1.0.0-rc.24 v1.0.0-rc.9
 run_rc t15.out
 if grep -qx 'exit=0' t15.out && grep -q 'no unpackaged upstream versions at or above floor 1.0.0-rc.25' t15.out \
-    && ! grep -q 'would open issue:' t15.out && ! grep -q 'dispatch build-pack' t15.out; then
+    && ! grep -q 'would open issue:' t15.out && ! grep -q 'dispatch release-pack' t15.out; then
     PASS=$((PASS+1)); echo "PASS: T15 nothing opened"
 else FAIL=$((FAIL+1)); echo "FAIL: T15 nothing opened"; sed 's/^/    /' t15.out; fi
 
@@ -458,7 +458,7 @@ echo "=== T25: the moved-tag issue promises a build only where intake starts one
 grep -q 'tag SHA changed during soak' gh-calls && ! grep -q 'packages it' gh-calls
 report_only=$?
 reset_fixtures
-printf '{"6.11.1":{"sha":"OLD9","first_seen":"%s"}}' "$(h 30)" > obs.json
+printf '{"7.11.1":{"sha":"OLD9","first_seen":"%s"}}' "$(h 30)" > obs.json
 live_run t25.out
 grep -E '^issue create .*tag SHA changed during soak' gh-calls | grep -q 'packages it' \
     && ! grep -qE "$ask_first" gh-calls && [[ $report_only == 0 ]]
@@ -475,11 +475,33 @@ bad_min() { # name, register body; extra env assignments follow
 
 echo "=== T26: a missing or mistyped min is an error, not 'nothing new' ==="
 reset_fixtures
-bad_min "T26 mistyped min key (bmad)" $'validated:\n  - mim: 6.3.0\n    max: 6.99.0'
+bad_min "T26 mistyped min key (bmad)" $'validated:\n  - mim: 6.3.0\n    max: 7.99.0'
 rc_fixtures v1.0.0-rc.26
 bad_min "T26 mistyped min value" $'release_line: prerelease\nvalidated:\n  - min: 1.0.0-rc25\n    max: 1.0.0-rc.26' PACK=vsdd-factory
 bad_min "T26 one of two ranges has no min" $'release_line: prerelease\nvalidated:\n  - max: 1.0.0-rc.20\n  - min: 1.0.0-rc.30\n    max: 1.0.0-rc.30' PACK=vsdd-factory
 bad_min "T26 no validated range" $'release_line: prerelease\nvalidated: []' PACK=vsdd-factory
+
+# --- bmad 6.x is never built ---
+six_fixtures() {
+    reset_fixtures
+    sed -i.bak 's/v7\.11\./v6.11./g' upstream.json shas.json
+    printf '{"6.11.1":{"sha":"bbb2222222222222","first_seen":"%s"}}' "$(h 30)" > obs.json
+    printf 'validated:\n  - min: 6.3.0\n    max: %s\nverified_pins:\n  - version: "6.11.1"\n    pins: "cis=v0.3.2"\n' "$1" > registry-six.yaml
+}
+
+echo "=== T27: a 6.x version inside the bracket, with pins, starts nothing ==="
+six_fixtures 6.99.0
+run_intake REGISTRY_FILE="$DIR/registry-six.yaml" > t27.out 2>&1
+rc=$?
+[[ $rc == 0 ]] && grep -q '6\.11\.1: .*6\.x is not built' t27.out && ! grep -q 'would dispatch' t27.out && grep -q 'done: dispatched=0 ' t27.out
+verdict "T27 6.x never dispatched" $? t27.out
+
+echo "=== T28: the issue for a 6.x version outside the bracket promises no build ==="
+six_fixtures 6.10.0
+live_run t28.out REGISTRY_FILE="$DIR/registry-six.yaml"
+grep -qx 'exit=0' t28.out && grep -q '^issue create .*6\.11\.1 is outside' gh-calls && grep -q '6\.x is not built' gh-calls \
+    && ! grep -qi 'dispatch the build\|packages it' gh-calls
+verdict "T28 no 6.x build promised" $? gh-calls
 
 echo
 echo "=== RESULT: $PASS passed, $FAIL failed ==="

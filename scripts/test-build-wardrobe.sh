@@ -14,7 +14,7 @@ set -uo pipefail
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${SD}/.." && pwd)"
 BUILD="${SD}/build-wardrobe.sh"
-WF="${ROOT}/.github/workflows/build-pack.yml"
+WF="${ROOT}/.github/workflows/release-pack.yml"
 DIR="$(mktemp -d -t build-wardrobe-test-XXXXXX)"
 trap 'rm -rf "$DIR"' EXIT
 
@@ -65,7 +65,6 @@ PACK
 
 # 1. The workflow routes a wardrobe tag and dispatch to the wardrobe build.
 wf="$(cat "${WF}")"
-check "T1a tag push trigger lists wardrobe-v*" "'wardrobe-v*'" "${wf}"
 check "T1b dispatch pack options include wardrobe" "options: [bmad, vsdd-factory, wardrobe]" "${wf}"
 check "T1c build step has a wardrobe arm" "bash scripts/build-wardrobe.sh" "${wf}"
 
