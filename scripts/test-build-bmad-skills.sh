@@ -303,7 +303,7 @@ def _warn(message):
 
 
 def _run_json(cmd):
-    return None
+    return {"agents": {"old": {}}} if cmd[1].endswith("resolve_config.py") and Path(cmd[1]).is_file() else None
 
 
 def _scripts_dir(project_root, skill_root):
@@ -318,10 +318,18 @@ def load_roster(project_root, skill_root):
     data = _run_json(
         [sys.executable, str(scripts / "roster.py")]
     )
-    return data
+    if data is not None:
+        return data
+    data = _run_json(
+        [sys.executable, str(scripts / "resolve_config.py")]
+    )
+    if data is None:
+        return {}, {}, [], False, []
+    return data.get("agents", {}) or {}, {}, [], True, []
 
 
-load_roster(Path(sys.argv[1]).resolve(), Path(sys.argv[2]))
+for problem in load_roster(Path(sys.argv[1]).resolve(), Path(sys.argv[2]))[4]:
+    print(f"problem: {problem}")
 PY
 }
 sha_in() {
@@ -355,7 +363,8 @@ run_party() {
 P6="${DIR}/proj-6x"; mkdir -p "${P6}/_bmad/scripts"
 out="$(run_party "${P6}")"
 check "T5e scripts without roster.py: warns" "warning: " "${out}"
-check "T5f the warning says what is missing" "cast" "${out}"
+check "T5f the warning says what is missing" "no guests and no built-in rooms" "${out}"
+check "T5f2 the warning says old agents can still show" "agents from the old settings can still show" "${out}"
 check "T5g the warning says why" "roster.py" "${out}"
 check "T5h the warning says what to run" "bmad setup" "${out}"
 P7="${DIR}/proj-7"; mkdir -p "${P7}/_bmad/scripts"; : > "${P7}/_bmad/scripts/roster.py"
@@ -365,16 +374,27 @@ check_eq "T5j no _bmad/scripts: no warning" "" "$(run_party "${P0}")"
 mkdir -p "${PS}/bmad/scripts"
 check_eq "T5k no _bmad/scripts, a sibling copy without roster.py: no warning" "" "$(run_party "${P0}")"
 
-# Scripts reached through a link: setup would write into what it points at.
+# same_in_both <label> <project>: roster_problems carries the warning's text.
+same_in_both() {
+    local out warned returned
+    out="$(run_party "$2")"
+    warned="$(sed -n 's/^warning: //p' <<<"${out}")"
+    returned="$(sed -n 's/^problem: //p' <<<"${out}")"
+    check_eq "$1" "yes" "$([[ -n "${warned}" && "${warned}" == "${returned}" ]] && echo yes || echo no)"
+}
+same_in_both "T5s roster_problems returns the warning, old settings unreadable" "${P6}"
+P6c="${DIR}/proj-6x-config"; mkdir -p "${P6c}/_bmad/scripts"; : > "${P6c}/_bmad/scripts/resolve_config.py"
+same_in_both "T5s2 roster_problems returns the warning, old settings read" "${P6c}"
+
+# A linked folder is told the same thing as a real one.
 mkdir -p "${DIR}/elsewhere/scripts"
 PL="${DIR}/proj-ln-scripts"; mkdir -p "${PL}/_bmad"; ln -s "${DIR}/elsewhere/scripts" "${PL}/_bmad/scripts"
 PB="${DIR}/proj-ln-bmad"; mkdir -p "${PB}"; ln -s "${DIR}/elsewhere" "${PB}/_bmad"
-first='Replace the link with a real folder first, then run bmad setup'
-check "T5t a link at _bmad/scripts: replace it first" "${first}" "$(run_party "${PL}")"
-check "T5u a link at _bmad: replace it first" "${first}" "$(run_party "${PB}")"
-out="$(run_party "${P6}")"
-check_eq "T5v a real folder: warns and mentions no link" "1:0" \
-    "$(grep -c '^warning: ' <<<"${out}"):$(grep -ci 'the link' <<<"${out}")"
+# told <project>: the output with the project's own path taken out.
+told() { local out; out="$(run_party "$1")"; echo "${out//"$(cd "$1" && pwd -P)"/PROJECT}"; }
+real="$(told "${P6}")"
+check_eq "T5t a linked folder gets the same warning as a real one" \
+    "${real}|${real}" "$(told "${PL}")|$(told "${PB}")"
 
 BM="${DIR}/bmad-moved"; make_party "$BM" moved; commit_tag "$BM" v7.3.0
 build moved "$BM" "$T"
