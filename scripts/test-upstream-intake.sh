@@ -258,6 +258,81 @@ check "T12 skipped as unverified"     t12.out '6\.11\.1: soaked \+ sha stable, i
 check_absent "T12 not dispatched"     t12.out 'dispatch build-pack'
 check_absent "T12 payload not echoed" t12.out 'pwned'
 
+# --- A pre-release line, reported and never built (PACK=vsdd-factory) ---
+# Each scenario is one check that also needs a clean exit, so a run that dies
+# early cannot pass by printing nothing.
+rc_fixtures() { # upstream tags, all published long ago and observed
+    python3 -I - "$(h 200)" "$(h 30)" "$@" <<'PY'
+import json, sys
+published, seen, tags = sys.argv[1], sys.argv[2], sys.argv[3:]
+json.dump([{"tag_name": t, "published_at": published, "draft": False,
+            "prerelease": "-rc." in t} for t in tags], open("upstream.json", "w"))
+json.dump({t: "d" * 40 for t in tags}, open("shas.json", "w"))
+json.dump({t[1:]: {"sha": "d" * 40, "first_seen": seen} for t in tags}, open("obs.json", "w"))
+PY
+    cat > local.json <<'EOF'
+[{"tag_name":"vsdd-factory-v1.0.0-rc.25","draft":false,"prerelease":true}]
+EOF
+    echo '[]' > issues.json
+    cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.25
+EOF
+}
+
+run_rc() { # output-file
+    run_intake PACK=vsdd-factory REGISTRY_FILE="$DIR/registry-rc.yaml" > "$1" 2>&1
+    echo "exit=$?" >> "$1"
+}
+
+one_issue_no_build() { # name output-file issue-pattern
+    if grep -qx 'exit=0' "$2" && [[ "$(grep -c 'would open issue:' "$2")" == 1 ]] \
+        && grep -qE "would open issue: $3" "$2" && ! grep -q 'dispatch build-pack' "$2" \
+        && ! grep -q 'Latest marker' "$2"; then
+        PASS=$((PASS+1)); echo "PASS: $1"
+    else FAIL=$((FAIL+1)); echo "FAIL: $1  (want one issue '$3', no build, no marker step)"; sed 's/^/    /' "$2"; fi
+}
+
+echo "=== T13: a new release candidate outside the bracket opens one issue, no build ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25 v1.0.0-rc.9
+run_rc t13.out
+one_issue_no_build "T13 rc.26 reported" t13.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is outside the validated support bracket'
+
+echo "=== T14: inside the bracket with verified pins, still reported and not built ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.25
+    max: 1.0.0-rc.26
+verified_pins:
+  - version: "1.0.0-rc.26"
+    pins: "cis=v0.3.2"
+EOF
+run_rc t14.out
+one_issue_no_build "T14 rc.26 ready, not built" t14.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is ready to package'
+
+echo "=== T15: the newest candidate already packaged opens nothing ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.25 v1.0.0-rc.24 v1.0.0-rc.9
+run_rc t15.out
+if grep -qx 'exit=0' t15.out && grep -q 'no unpackaged upstream versions at or above floor 1.0.0-rc.25' t15.out \
+    && ! grep -q 'would open issue:' t15.out && ! grep -q 'dispatch build-pack' t15.out; then
+    PASS=$((PASS+1)); echo "PASS: T15 nothing opened"
+else FAIL=$((FAIL+1)); echo "FAIL: T15 nothing opened"; sed 's/^/    /' t15.out; fi
+
+echo "=== T16: the final release ranks above its own candidates ==="
+reset_fixtures; rc_fixtures v1.0.0 v1.0.0-rc.25
+run_rc t16.out
+one_issue_no_build "T16 final 1.0.0 reported" t16.out 'upstream-intake: vsdd-factory 1\.0\.0 is outside the validated support bracket'
+
+echo "=== T17: the workflow watches both packs ==="
+WORKFLOW="$(dirname "$SCRIPT")/../.github/workflows/upstream-intake.yml"
+if grep -qE 'PACK: vsdd-factory$' "$WORKFLOW" && grep -qE 'UPSTREAM: drbothen/vsdd-factory$' "$WORKFLOW"; then
+    PASS=$((PASS+1)); echo "PASS: T17 workflow runs vsdd-factory"
+else FAIL=$((FAIL+1)); echo "FAIL: T17 workflow runs vsdd-factory"; fi
+
 echo
 echo "=== RESULT: $PASS passed, $FAIL failed ==="
 exit $((FAIL > 0))
