@@ -289,7 +289,7 @@ run_rc() { # output-file
 
 one_issue_no_build() { # name output-file issue-pattern
     if grep -qx 'exit=0' "$2" && [[ "$(grep -c 'would open issue:' "$2")" == 1 ]] \
-        && grep -qE "would open issue: $3" "$2" && ! grep -q 'dispatch build-pack' "$2" \
+        && grep -qE "would open issue: $3" "$2" && grep -q 'done: dispatched=0 ' "$2" && ! grep -qE 'dispatch [a-z-]+\.yml' "$2" \
         && ! grep -q 'Latest marker' "$2"; then
         PASS=$((PASS+1)); echo "PASS: $1"
     else FAIL=$((FAIL+1)); echo "FAIL: $1  (want one issue '$3', no build, no marker step)"; sed 's/^/    /' "$2"; fi
@@ -329,9 +329,29 @@ one_issue_no_build "T16 final 1.0.0 reported" t16.out 'upstream-intake: vsdd-fac
 
 echo "=== T17: the workflow watches both packs ==="
 WORKFLOW="$(dirname "$SCRIPT")/../.github/workflows/upstream-intake.yml"
-if grep -qE 'PACK: vsdd-factory$' "$WORKFLOW" && grep -qE 'UPSTREAM: drbothen/vsdd-factory$' "$WORKFLOW"; then
-    PASS=$((PASS+1)); echo "PASS: T17 workflow runs vsdd-factory"
-else FAIL=$((FAIL+1)); echo "FAIL: T17 workflow runs vsdd-factory"; fi
+steps="$(yq -o json -I0 '[.jobs[].steps[] | select(.run == "bash scripts/upstream-intake.sh") | {"p": (.env.PACK // "bmad"), "u": (.env.UPSTREAM // ""), "dry": (.env.DRY_RUN // ""), "soak": (.env.SOAK_HOURS // ""), "if": (.if // "")}]' "$WORKFLOW")"
+if jq -e 'length == 2 and .[0].p == "bmad" and .[1].p == "vsdd-factory" and .[1].u == "drbothen/vsdd-factory"
+    and .[1].dry == .[0].dry and .[1].soak == .[0].soak and (.[1].if | test("cancelled|always"))' <<< "$steps" >/dev/null; then
+    PASS=$((PASS+1)); echo "PASS: T17 workflow runs both"
+else FAIL=$((FAIL+1)); echo "FAIL: T17 workflow runs both"; fi
+
+echo "=== T18: the lowest of several ranges is found by number ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.9 v1.0.0-rc.8 v1.0.0-beta.30
+cat > registry-rc.yaml <<'EOF'
+release_line: prerelease
+validated:
+  - min: 1.0.0-rc.10
+    max: 1.0.0-rc.10
+  - min: 1.0.0-rc.9
+    max: 1.0.0-rc.9
+EOF
+run_rc t18.out
+one_issue_no_build "T18 rc.9 found" t18.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.9 is ready to package'
+
+echo "=== T19: only release candidates and finals count ==="
+reset_fixtures; rc_fixtures v1.0.0-rc.26 v1.0.0-rc.25 v1.0.0-zeta.1
+run_rc t19.out
+one_issue_no_build "T19 other pre-release tags ignored" t19.out 'upstream-intake: vsdd-factory 1\.0\.0-rc\.26 is outside'
 
 echo
 echo "=== RESULT: $PASS passed, $FAIL failed ==="
