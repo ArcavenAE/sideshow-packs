@@ -286,7 +286,7 @@ planted chmod_first '(.jobs.check.steps) += [{"run": "wget -qO /tmp/t https://ex
 planted intake_chmod_first '.jobs.intake.steps += [{"run": "wget -qO /tmp/t https://example.invalid/t\n/tmp/t\nsha256sum -c sums"}]' 'not checked before it is used' upstream-intake.yml
 planted containers_allowed 'del(.jobs.build.steps[0].with."disable-sudo-and-containers")' 'containers are not disabled'
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
-planted rules_break '.jobs.build.steps = "x"' 'could not be evaluated'
+planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
 echo "=== W3: every job's guard refuses any ref but main ==="
 rp="$ROOT/.github/workflows/release-pack.yml"

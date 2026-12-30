@@ -28,3 +28,8 @@ ARCHIVE="${archives[0]}"
 "${COSIGN}" attest-blob --yes --predicate "${DIR}/provenance.json" \
     --type "https://arcaven.com/sideshow/install-meta" \
     --bundle "${ARCHIVE}.attest.v2.bundle" "${ARCHIVE}"
+
+# attestation takes this one checked file, not a pattern
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo "archive=${ARCHIVE}" >> "${GITHUB_OUTPUT}"
+fi

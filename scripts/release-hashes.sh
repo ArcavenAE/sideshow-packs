@@ -43,8 +43,12 @@ verify() {
         [[ "${names}" == *" ${want} "* ]] || die "no hash for ${want}"
     done
     [[ ${archive_count} == 1 ]] || die "no hash for exactly one archive"
+    # everything in the folder, hidden names too, has to be a listed plain file
+    shopt -s dotglob nullglob
     for f in "${DIR}"/*; do
-        [[ "${names}" == *" $(basename "${f}") "* ]] || die "unlisted: $(basename "${f}")"
+        name="${f##*/}"
+        [[ "${name}" =~ ^[A-Za-z0-9._-]+$ && "${names}" == *" ${name} "* ]] && plain_file "${f}" \
+            || die "unlisted: ${name}"
     done
 }
 

@@ -46,7 +46,7 @@ jobs:
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c  # v2.24.1
         with:
           egress-policy: audit
-          disable-sudo: true
+          disable-sudo-and-containers: true
 
       - name: Require main
         id: require-main
@@ -145,7 +145,7 @@ jobs:
           set -euo pipefail
           unpacked="${RUNNER_TEMP}/unpacked"
           mkdir -p "${unpacked}" "${CHECKED_DIR}"
-          tar -C "${unpacked}" -xf "${BUILD_DIR}/pack.tar"
+          bash scripts/unpack-pack.sh "${BUILD_DIR}/pack.tar" "${unpacked}"
           # only the files a release holds go on; anything else the build left stays behind
           for f in "${unpacked}"/*-arcaven.tar.gz "${unpacked}/file-manifest.csv" "${unpacked}/exec-manifest.txt" \
               "${unpacked}/install.meta.json" "${unpacked}/install.meta.yaml"; do
@@ -217,9 +217,7 @@ jobs:
       - name: Unpack the archive
         env:
           PACK_DIR: ${{ runner.temp }}/checked
-        run: |
-          mkdir -p "${RUNNER_TEMP}/try"
-          tar -C "${RUNNER_TEMP}/try" -xzf "${PACK_DIR}"/*-arcaven.tar.gz
+        run: bash scripts/unpack-pack.sh "${PACK_DIR}"/*-arcaven.tar.gz "${RUNNER_TEMP}/try"
 
   sign:
     needs: [check, test]
@@ -273,6 +271,7 @@ jobs:
           chmod +x "${RUNNER_TEMP}/bin/cosign"
 
       - name: Sign
+        id: sign
         env:
           PACK: ${{ inputs.pack }}
           EVENT: ${{ github.event_name }}
@@ -285,7 +284,7 @@ jobs:
       - name: Attest provenance (GitHub native)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/checked/*-arcaven.tar.gz
+          subject-path: ${{ steps.sign.outputs.archive }}
 
       - name: Upload the signed files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -294,6 +293,8 @@ jobs:
           path: ${{ runner.temp }}/checked
           if-no-files-found: error
 
+  # This job downloads "checked". The signature bundles are in "signed", so when
+  # publishing opens it has to take the signed files.
   publish:
     needs: [check, sign]
     if: inputs.publish

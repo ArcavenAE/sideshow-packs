@@ -142,7 +142,9 @@ steps 1-2 plus the file-manifest byte check apply.
 Releases are bound to:
 
 - **Repository:** `ArcavenAE/sideshow-packs`
-- **Workflow:** `.github/workflows/build-pack.yml` on `refs/heads/main`
+- **Workflow:** every pack signed so far carries the identity of
+  `.github/workflows/build-pack.yml` on `refs/heads/main`. That file is removed;
+  `.github/workflows/release-pack.yml` replaces it and publishes nothing yet.
 - **OIDC issuer:** `https://token.actions.githubusercontent.com`
 
 The cosign keyless signing flow embeds these into the certificate's
@@ -162,7 +164,8 @@ build defect like the missing-signing-on-tag-trigger bug fixed in
 3. `git tag -d <tag>` — remove the local tag
 4. Apply the fix to `main`
 5. `git tag -s <tag> -m "..."` — re-sign the tag at the fix commit
-6. `git push origin <tag>` — triggers a fresh signed build
+6. `git push origin <tag>`. A tag push starts no build, and publishing is not
+   open, so a re-cut cannot be completed for now.
 
 Re-cuts are reversible only while the release is still draft.
 

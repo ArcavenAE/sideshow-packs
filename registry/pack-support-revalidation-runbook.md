@@ -56,7 +56,12 @@ Check each `pipeline_assumptions` entry explicitly:
 
 ## Step 2 — Test-build without publishing
 
-Start the pipeline from `main` with signing and publishing off:
+The workflow builds only what the register at the run's own commit already
+supports, and has no `pins` or `allow_unsupported` input. So test-build a new
+version locally first, from your branch: add its `direct_tree` entry (bmad 7),
+or set `ALLOW_UNSUPPORTED=1` (packs with validated brackets). Check that build
+(step 3) and record it (step 4). After the register change merges, start the
+pipeline from `main` with signing and publishing off:
 
 ```sh
 gh workflow run release-pack.yml -R ArcavenAE/sideshow-packs \
@@ -64,17 +69,13 @@ gh workflow run release-pack.yml -R ArcavenAE/sideshow-packs \
   -f sign=false -f publish=false
 ```
 
-The build reads versions, pinned commits and modules from the register at the
-run's own commit, so the register change lands first. The workflow has no
-`pins` or `allow_unsupported` input.
-
-On failure: read the run's `installer.stderr` capture, map the failure
+On failure: read the build's `installer.stderr` capture, map the failure
 to the assumption it violates, and adapt `scripts/build-<pack>.sh`
 behind a version guard if the change is absorbable.
 
 ## Step 3 — Verify the artifact, not just the exit code
 
-Download the workflow artifact and check:
+Check the output of the local build (or the downloaded workflow artifact):
 
 1. `install.meta.json` — `requested_pins` vs `modules_from_manifest`
    (versions AND shas present), `pin_policy`, plausible `file_count`
