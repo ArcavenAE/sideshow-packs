@@ -42,7 +42,7 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Commit pin (review of sideshow-packs#80). A tag push passes no expected SHA, so a
+# Commit pin (review of sideshow-packs#80). A run may pass no expected SHA, so a
 # signing build must find one in the register, as build-vsdd-factory.sh does,
 # or it would sign whatever the tag names right now. A signing build reads the
 # register from its fixed path only: an env-named register would let the

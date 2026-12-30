@@ -6,8 +6,9 @@
 # uv runs, and nothing from the upstream trees is executed. The 6.x path stays
 # in build-bmad.sh.
 #
-# Unsigned local builds only: signing, the workflow route and publication are
-# not built (aae-orc-hbghh).
+# release-pack.yml runs this in its build job. Nothing it builds is signed or
+# published yet: signing is limited to the test pack and publishing is not open
+# (aae-orc-hbghh).
 #
 # Emits:
 #   artifacts/bmad-<version>-arcaven.tar.gz

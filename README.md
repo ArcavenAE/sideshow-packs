@@ -34,8 +34,7 @@ brackets (with evidence), the pipeline assumptions that define
 "supported," and the known upstream wrinkles (version-bracketed, with
 the adaptation each one required). `scripts/check-support.sh` gates
 every build on it: versions outside all validated brackets refuse to
-build unless `ALLOW_UNSUPPORTED=1` (workflow input
-`allow_unsupported`), and the refusal message points at
+build unless `ALLOW_UNSUPPORTED=1` is set locally, and the refusal message points at
 [`registry/pack-support-revalidation-runbook.md`](registry/pack-support-revalidation-runbook.md)
 — executable instructions for an LLM or human to re-validate a new
 version and extend the bracket with evidence. The register tracks
@@ -91,13 +90,11 @@ version, its 6.3.0 default included. Published 6.x packs stay usable.
 
 ## CI build
 
-Triggered by:
-
-- Manual dispatch with inputs: pack name + version.
-- Push of a version tag matching `<pack>-v<semver>`.
-
-See `.github/workflows/build-pack.yml`. Signing uses cosign keyless
-OIDC via GitHub Actions — no keys to rotate.
+`.github/workflows/release-pack.yml` runs from `main` only, started by hand or
+by the intake job; a tag push starts nothing. It builds, checks, tests, signs
+and publishes in separate jobs, each with only the permissions it needs. For
+now it signs only the small `testpack`, from a run started by hand, and
+publishes no pack.
 
 ## Related orchestrator issues
 

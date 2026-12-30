@@ -56,25 +56,26 @@ Check each `pipeline_assumptions` entry explicitly:
 
 ## Step 2 — Test-build without publishing
 
-Dispatch the pipeline with signing and publishing OFF:
+The workflow builds only what the register at the run's own commit already
+supports, and has no `pins` or `allow_unsupported` input. So test-build a new
+version locally first, from your branch: add its `direct_tree` entry (bmad 7),
+or set `ALLOW_UNSUPPORTED=1` (packs with validated brackets). Check that build
+(step 3) and record it (step 4). After the register change merges, start the
+pipeline from `main` with signing and publishing off:
 
 ```sh
-gh workflow run build-pack.yml -R ArcavenAE/sideshow-packs \
-  -f pack=<pack> -f version=<NEW_VERSION> -f pins=auto \
+gh workflow run release-pack.yml -R ArcavenAE/sideshow-packs \
+  -f pack=<pack> -f version=<NEW_VERSION> \
   -f sign=false -f publish=false
 ```
 
-(If the register gate blocks CI, this is the one sanctioned use of
-`allow_unsupported=true` / `ALLOW_UNSUPPORTED=1` — a revalidation
-test-build with publish=false.)
-
-On failure: read the run's `installer.stderr` capture, map the failure
+On failure: read the build's `installer.stderr` capture, map the failure
 to the assumption it violates, and adapt `scripts/build-<pack>.sh`
 behind a version guard if the change is absorbable.
 
 ## Step 3 — Verify the artifact, not just the exit code
 
-Download the workflow artifact and check:
+Check the output of the local build (or the downloaded workflow artifact):
 
 1. `install.meta.json` — `requested_pins` vs `modules_from_manifest`
    (versions AND shas present), `pin_policy`, plausible `file_count`
@@ -116,14 +117,12 @@ In `registry/<pack>-pack-support.yaml`:
 
 ## Step 5 — Decide on publish
 
-Bracket extended ≠ release published. Publishing (tag push → sign +
-attest + GitHub Release) is a separate, deliberate act after content
-review. Never publish from an `ALLOW_UNSUPPORTED` build.
+Bracket extended ≠ release published. Publishing is a separate, deliberate
+act after content review; `release-pack.yml` refuses every pack for now. Never publish from an `ALLOW_UNSUPPORTED` build.
 
 ## If the user wants best-effort WITHOUT revalidation
 
-Set `ALLOW_UNSUPPORTED=1` (or workflow input `allow_unsupported=true`).
-The build proceeds; the register is not extended; the artifact's
+Set `ALLOW_UNSUPPORTED=1` for a local build. The build proceeds; the register is not extended; the artifact's
 provenance will not claim validated support. State plainly in any
 handoff that the artifact is best-effort against an unvalidated
 upstream version, and list which assumptions were NOT verified.

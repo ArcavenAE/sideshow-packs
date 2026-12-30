@@ -130,7 +130,7 @@ if [[ "${ALLOW_UNSUPPORTED}" == "1" ]]; then
     echo "[check-support] =============================================================="
     exit 0
 fi
-echo "[check-support] To proceed best-effort anyway: ALLOW_UNSUPPORTED=1 (workflow"
-echo "[check-support] input allow_unsupported=true). Refusing by default."
+echo "[check-support] To proceed best-effort anyway, set ALLOW_UNSUPPORTED=1 locally."
+echo "[check-support] Refusing by default."
 echo "[check-support] =============================================================="
 exit 2

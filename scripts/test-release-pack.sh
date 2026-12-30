@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Tests for the release scripts: the per-file hashes passed between jobs, what
+# the sign step accepts, and the publish step. cosign is a stand-in that only
+# records its arguments; nothing is signed and nothing leaves the machine.
+#
+#   bash scripts/test-release-pack.sh
+#
+# CI runs this via .github/workflows/intake-tests.yml.
+set -uo pipefail
+
+SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIR="$(mktemp -d -t release-pack-XXXXXX)"
+trap 'rm -rf "$DIR"' EXIT
+
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); echo "PASS: $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; [[ -f "${2:-}" ]] && sed 's/^/    /' "$2"; }
+
+printf '#!/bin/sh\necho "$*" >> "%s/cosign-calls"\n' "$DIR" > "$DIR/cosign"
+chmod 755 "$DIR/cosign"
+
+fixture() { # dir: the five files a checked pack holds
+    mkdir -p "$1"
+    echo archive > "$1/testpack-0.0.1-arcaven.tar.gz"
+    echo provenance > "$1/provenance.json"
+    echo manifest > "$1/file-manifest.csv"
+    echo exec > "$1/exec-manifest.txt"
+    echo meta > "$1/install.meta.json"
+    echo metayaml > "$1/install.meta.yaml"
+}
+hashes() { bash "$SD/release-hashes.sh" record "$1" 2>"$DIR/record.err"; }
+
+sign() { # dir output-file, extra env assignments
+    local d="$1" out="$2"
+    shift 2
+    : > "$DIR/cosign-calls"
+    env PACK=testpack EVENT=workflow_dispatch ACTOR=a-person COSIGN="$DIR/cosign" PACK_HASHES="$H" "$@" \
+        bash "$SD/sign-pack.sh" "$d" > "$out" 2>&1
+}
+signed_nothing() { [[ ! -s "$DIR/cosign-calls" ]]; }
+
+echo "=== R1: unchanged files verify and are signed ==="
+fixture "$DIR/r1"
+H="$(hashes "$DIR/r1")"
+if [[ "$(grep -c . <<<"$H")" == 6 ]]; then ok "R1 six files recorded"; else bad "R1 record" "$DIR/record.err"; fi
+if PACK_HASHES="$H" bash "$SD/release-hashes.sh" verify "$DIR/r1" >"$DIR/r1.out" 2>&1; then ok "R1 verify"; else bad "R1 verify" "$DIR/r1.out"; fi
+if sign "$DIR/r1" "$DIR/r1s.out" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]] \
+    && grep -q 'attest-blob .*--predicate .*provenance.json .*\.attest\.v2\.bundle' "$DIR/cosign-calls"; then
+    ok "R1 archive and metadata signed, provenance attested"
+else bad "R1 sign" "$DIR/r1s.out"; fi
+
+echo "=== R2: signing refuses when any one file changed after the check ==="
+n=0
+for f in testpack-0.0.1-arcaven.tar.gz provenance.json file-manifest.csv exec-manifest.txt install.meta.json install.meta.yaml; do
+    n=$((n + 1))
+    fixture "$DIR/r2-$n"
+    H="$(hashes "$DIR/r2-$n")"
+    echo changed >> "$DIR/r2-$n/$f"
+    if ! sign "$DIR/r2-$n" "$DIR/r2.out" && grep -qF "changed: $f" "$DIR/r2.out" && signed_nothing; then
+        ok "R2 $f"
+    else bad "R2 $f" "$DIR/r2.out"; fi
+done
+
+echo "=== R3: a short, empty or missing hash list is refused ==="
+fixture "$DIR/r3"
+full="$(hashes "$DIR/r3")"
+H=""
+if ! sign "$DIR/r3" "$DIR/r3.out" && grep -q 'no hashes' "$DIR/r3.out" && signed_nothing; then ok "R3 empty list"; else bad "R3 empty list" "$DIR/r3.out"; fi
+H="$(grep -v 'provenance.json' <<<"$full")"
+if ! sign "$DIR/r3" "$DIR/r3.out" && grep -q 'no hash for provenance.json' "$DIR/r3.out" && signed_nothing; then ok "R3 short list"; else bad "R3 short list" "$DIR/r3.out"; fi
+
+echo "=== R4: only a testpack started by hand is signed ==="
+fixture "$DIR/r4"
+H="$(hashes "$DIR/r4")"
+refuses() { # name pattern, env assignments
+    local name="$1" pattern="$2"
+    shift 2
+    if ! sign "$DIR/r4" "$DIR/r4.out" "$@" && grep -q "$pattern" "$DIR/r4.out" && signed_nothing; then
+        ok "R4 $name"
+    else bad "R4 $name" "$DIR/r4.out"; fi
+}
+refuses "bmad refused" 'only testpack' PACK=bmad
+refuses "vsdd-factory refused" 'only testpack' PACK=vsdd-factory
+refuses "wardrobe refused" 'only testpack' PACK=wardrobe
+refuses "a run started by the intake is refused" 'by hand' ACTOR='github-actions[bot]'
+refuses "an unnamed actor is refused" 'by hand' ACTOR=
+refuses "another event is refused" 'by hand' EVENT=schedule
+
+refuses_dir() { # name pattern dir
+    if ! sign "$3" "$DIR/r7.out" && grep -q "$2" "$DIR/r7.out" && signed_nothing; then ok "$1"; else bad "$1" "$DIR/r7.out"; fi
+}
+
+echo "=== R7: the archive must be a testpack, whatever the pack input says ==="
+fixture "$DIR/r7"
+mv "$DIR/r7/testpack-0.0.1-arcaven.tar.gz" "$DIR/r7/bmad-7.3.0-arcaven.tar.gz"
+H="$(hashes "$DIR/r7")"
+refuses_dir "R7 another pack's archive" 'not a testpack archive' "$DIR/r7"
+
+echo "=== R8: a listed file that is gone is refused ==="
+fixture "$DIR/r8"
+H="$(hashes "$DIR/r8")"
+mv "$DIR/r8/exec-manifest.txt" "$DIR/r8.gone"
+refuses_dir "R8 missing file" 'missing: exec-manifest.txt' "$DIR/r8"
+
+echo "=== R5: publish refuses every pack ==="
+fixture "$DIR/r5"
+H="$(hashes "$DIR/r5")"
+for pack in testpack bmad vsdd-factory wardrobe; do
+    PACK="$pack" PACK_HASHES="$H" bash "$SD/publish-pack.sh" "$DIR/r5" > "$DIR/r5.out" 2>&1
+    rc=$?
+    if [[ $rc != 0 ]] && grep -q 'publishing is not open' "$DIR/r5.out"; then ok "R5 $pack"; else bad "R5 $pack (rc=$rc)" "$DIR/r5.out"; fi
+done
+
+echo "=== R6: the test pack builds the files a release holds ==="
+if OUT_DIR="$DIR/r6" VERSION=0.0.1 bash "$SD/build-testpack.sh" > "$DIR/r6.out" 2>&1 \
+    && [[ -f "$DIR/r6/testpack-0.0.1-arcaven.tar.gz" && -f "$DIR/r6/install.meta.json" && -f "$DIR/r6/install.meta.yaml" \
+        && -f "$DIR/r6/file-manifest.csv" && -f "$DIR/r6/exec-manifest.txt" ]]; then
+    ok "R6 testpack built"
+else bad "R6 testpack" "$DIR/r6.out"; fi
+
+echo "=== R9: verify refuses every entry the hash list does not name ==="
+unlisted() { # name, command that adds the entry inside the dir
+    local d="$DIR/r9-$1"
+    fixture "$d"
+    H="$(hashes "$d")"
+    (cd "$d" && eval "$2")
+    if ! PACK_HASHES="$H" bash "$SD/release-hashes.sh" verify "$d" > "$DIR/r9.out" 2>&1 \
+        && grep -q 'unlisted: ' "$DIR/r9.out"; then
+        ok "R9 $1"
+    else bad "R9 $1 is accepted" "$DIR/r9.out"; fi
+}
+unlisted hidden_archive 'echo other > .other-arcaven.tar.gz'
+unlisted hidden_file 'echo other > .env'
+unlisted folder 'mkdir extra'
+unlisted hidden_folder 'mkdir .extra'
+unlisted link 'ln -s provenance.json extra-link'
+unlisted two_listed_names 'echo other > "provenance.json file-manifest.csv"'
+
+echo "=== R10: the sign step hands the one checked archive to attestation ==="
+fixture "$DIR/r10"
+H="$(hashes "$DIR/r10")"
+: > "$DIR/r10.output"
+if sign "$DIR/r10" "$DIR/r10.out" GITHUB_OUTPUT="$DIR/r10.output" \
+    && [[ "$(cat "$DIR/r10.output")" == "archive=$DIR/r10/testpack-0.0.1-arcaven.tar.gz" ]]; then
+    ok "R10 archive named"
+else bad "R10 the sign step does not name the checked archive" "$DIR/r10.out"; fi
+
+echo "=== R11: unpacking takes only plain files and folders, within limits ==="
+# mk <archive> <kind>: an archive with one good file and one entry of <kind>
+mk() {
+    python3 -I - "$1" "$2" <<'PY'
+import io, sys, tarfile
+out, kind = sys.argv[1], sys.argv[2]
+def add(t, name, type_=tarfile.REGTYPE, data=b"x", link=""):
+    m = tarfile.TarInfo(name)
+    m.type, m.linkname, m.mode = type_, link, 0o755
+    m.size = len(data) if type_ == tarfile.REGTYPE else 0
+    t.addfile(m, io.BytesIO(data) if type_ == tarfile.REGTYPE else None)
+with tarfile.open(out, "w" if out.endswith(".tar") else "w:gz") as t:
+    add(t, "./", tarfile.DIRTYPE)
+    add(t, "./p/hello.sh")
+    if kind == "symlink":
+        add(t, "p/l", tarfile.SYMTYPE, link="/etc/hosts")
+    elif kind == "hardlink":
+        add(t, "p/l", tarfile.LNKTYPE, link="p/hello.sh")
+    elif kind == "fifo":
+        add(t, "p/l", tarfile.FIFOTYPE)
+    elif kind == "dotdot":
+        add(t, "p/../../outside")
+    elif kind == "absolute":
+        add(t, "/outside-absolute")
+    elif kind == "many":
+        for i in range(5):
+            add(t, "p/f%d" % i)
+    elif kind == "large":
+        add(t, "p/big", data=b"x" * 2048)
+PY
+}
+unpack() { bash "$SD/unpack-pack.sh" "$1" "$2" > "$DIR/r11.out" 2>&1; }
+mk "$DIR/r11-good.tgz" good
+if unpack "$DIR/r11-good.tgz" "$DIR/r11-good" && [[ -x "$DIR/r11-good/p/hello.sh" ]]; then
+    ok "R11 a plain archive unpacks and keeps the exec bit"
+else bad "R11 a plain archive does not unpack" "$DIR/r11.out"; fi
+refused_entry() { # kind pattern, env assignments
+    local kind="$1" pattern="$2"
+    shift 2
+    mk "$DIR/r11-$kind.tgz" "$kind"
+    if ! env "$@" bash "$SD/unpack-pack.sh" "$DIR/r11-$kind.tgz" "$DIR/r11-$kind" > "$DIR/r11.out" 2>&1 \
+        && grep -q "$pattern" "$DIR/r11.out" && [[ ! -e "$DIR/r11-$kind/p/hello.sh" ]]; then
+        ok "R11 $kind refused with nothing unpacked"
+    else bad "R11 $kind is not refused" "$DIR/r11.out"; fi
+}
+# the check job unpacks the build's uncompressed pack.tar
+mk "$DIR/r11-plain.tar" good
+if unpack "$DIR/r11-plain.tar" "$DIR/r11-plain" && [[ -x "$DIR/r11-plain/p/hello.sh" ]]; then
+    ok "R11 an uncompressed tar unpacks"
+else bad "R11 an uncompressed tar does not unpack" "$DIR/r11.out"; fi
+mk "$DIR/r11-plainlink.tar" symlink
+if ! unpack "$DIR/r11-plainlink.tar" "$DIR/r11-plainlink" && grep -q 'not a plain file or folder' "$DIR/r11.out" \
+    && [[ ! -e "$DIR/r11-plainlink/p/hello.sh" ]]; then
+    ok "R11 a link in an uncompressed tar is refused"
+else bad "R11 a link in an uncompressed tar is not refused" "$DIR/r11.out"; fi
+refused_entry symlink 'not a plain file or folder'
+refused_entry hardlink 'not a plain file or folder'
+refused_entry fifo 'not a plain file or folder'
+refused_entry dotdot 'outside the target'
+refused_entry absolute 'outside the target'
+refused_entry many 'too many entries' UNPACK_MAX_ENTRIES=4
+refused_entry large 'too large' UNPACK_MAX_BYTES=1024
+
+echo "=== R12: an archive not accounted for to the last byte is refused ==="
+# broken <out> <kind>: a .tar or .tar.gz with a first file and then <kind>
+broken() {
+    python3 -I - "$1" "$2" <<'PY'
+import gzip, io, sys, tarfile
+out, kind = sys.argv[1], sys.argv[2]
+buf = io.BytesIO()
+with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as t:
+    for name, size in (("first.txt", 2048), ("second.txt", 4)):
+        m = tarfile.TarInfo(name)
+        m.size = size
+        if kind == "metadata" and name == "second.txt":
+            m.pax_headers = {"comment": "x" * 65536}
+        t.addfile(m, io.BytesIO(b"x" * size))
+data = bytearray(buf.getvalue())
+second = 512 + 2048  # header and data of the first file
+if kind == "damaged":
+    data[second + 148:second + 154] = b"000000"
+elif kind == "short_size":
+    # the first header says 512 bytes, the data is 2048
+    data[124:136] = b"%011o\0" % 512
+    data[148:156] = b" " * 8
+    data[148:156] = b"%06o\0 " % sum(data[:512])
+with open(out, "wb") as f:
+    f.write(gzip.compress(bytes(data)) if out.endswith(".gz") else data)
+PY
+}
+for suffix in tar tar.gz; do
+    for case in "damaged:after the last entry" "short_size:after the last entry" "metadata:too large"; do
+        kind="${case%%:*}"
+        d="$DIR/r12-$kind-$suffix"
+        broken "$d.$suffix" "$kind"
+        if ! env UNPACK_MAX_BYTES=32768 bash "$SD/unpack-pack.sh" "$d.$suffix" "$d" > "$DIR/r12.out" 2>&1 \
+            && grep -q "${case#*:}" "$DIR/r12.out" && [[ ! -e "$d/first.txt" ]]; then
+            ok "R12 $kind .$suffix refused with nothing unpacked"
+        else bad "R12 $kind .$suffix is not refused" "$DIR/r12.out"; fi
+    done
+done
+
+echo
+echo "passed=$PASS failed=$FAIL"
+[[ "$FAIL" == 0 ]]

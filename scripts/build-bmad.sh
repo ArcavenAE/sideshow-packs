@@ -102,7 +102,7 @@ command -v git >/dev/null || { echo "error: git required"; exit 1; }
 command -v python3 >/dev/null || { echo "error: python3 required"; exit 1; }
 
 # Composition: an unset or empty BMAD_MODULES means the register's
-# default_modules, the same source CI reads (build-pack.yml), so a local default
+# default_modules, so a local default
 # build matches the published pack (aae-orc-lw82d, 4ptdd F-h).
 if [[ -z "${BMAD_MODULES}" ]]; then
     BMAD_MODULES="$(bash "${SCRIPT_DIR}/bmad-default-modules.sh")"

@@ -29,9 +29,9 @@ name (`bmad-6.10.0-r2-arcaven.tar.gz`), and
 issue, per the absent-field discipline. `r<digits>` at the end of the
 tag is unambiguous against prerelease semver (`-rc.N` carries a dot).
 
-The tag triggers `.github/workflows/build-pack.yml` which builds,
-signs, and uploads the release. The workflow parses the tag at
-[`build-pack.yml:73`][1] (`PACK="${TAG%%-v*}"`, `VERSION="${TAG#*-v}"`).
+Pushing a tag starts nothing. `.github/workflows/release-pack.yml` is started
+by hand or by the intake job, from `main`, and its publish job refuses every
+pack for now.
 
 ## Release page URL
 
@@ -142,7 +142,9 @@ steps 1-2 plus the file-manifest byte check apply.
 Releases are bound to:
 
 - **Repository:** `ArcavenAE/sideshow-packs`
-- **Workflow:** `.github/workflows/build-pack.yml` on `refs/heads/main`
+- **Workflow:** every pack signed so far carries the identity of
+  `.github/workflows/build-pack.yml` on `refs/heads/main`. That file is removed;
+  `.github/workflows/release-pack.yml` replaces it and publishes nothing yet.
 - **OIDC issuer:** `https://token.actions.githubusercontent.com`
 
 The cosign keyless signing flow embeds these into the certificate's
@@ -162,7 +164,8 @@ build defect like the missing-signing-on-tag-trigger bug fixed in
 3. `git tag -d <tag>` — remove the local tag
 4. Apply the fix to `main`
 5. `git tag -s <tag> -m "..."` — re-sign the tag at the fix commit
-6. `git push origin <tag>` — triggers a fresh signed build
+6. `git push origin <tag>`. A tag push starts no build, and publishing is not
+   open, so a re-cut cannot be completed for now.
 
 Re-cuts are reversible only while the release is still draft.
 
@@ -266,7 +269,6 @@ the 0.1.0 / 0.2.x split across the two packs.
 - `aae-orc-bgbm` — `install.meta` schema v0.2 (build env + builder
   identity + multi-backend source types).
 
-[1]: ../.github/workflows/build-pack.yml
 [2]: https://github.com/ArcavenAE/sideshow-packs/commit/e666f4f
 
 ## Latest marker policy
