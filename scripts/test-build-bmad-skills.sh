@@ -35,7 +35,7 @@ commit_tag() { # repo tag
         git init -q -b main
         git -c core.autocrlf=false add -A
         git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m fixture
-        git -c user.name=t -c user.email=t@example.invalid -c tag.gpgsign=false tag "$2"
+        git update-ref "refs/tags/$2" HEAD
     )
 }
 
