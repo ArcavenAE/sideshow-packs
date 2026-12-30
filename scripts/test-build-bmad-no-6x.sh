@@ -57,6 +57,14 @@ refused "a dist-tag is refused" "$exact" BMAD_VERSION=latest ALLOW_UNSUPPORTED=1
 refused "a range is refused" "$exact" BMAD_VERSION=^6 ALLOW_UNSUPPORTED=1
 refused "a v prefix is refused" "$exact" BMAD_VERSION=v6.12.4 ALLOW_UNSUPPORTED=1
 refused "a leading zero is refused" "$exact" BMAD_VERSION=06.12.4 ALLOW_UNSUPPORTED=1
+for bad in 7.3.0-rc. 7.3.0-rc..1 7.3.0-.rc 7.3.0-rc.01; do
+    refused "${bad} is refused" "$exact" "BMAD_VERSION=${bad}" ALLOW_UNSUPPORTED=1
+done
+
+# Control: an ordinary prerelease is an exact version and reaches the installer.
+run_build BMAD_VERSION=7.3.0-rc.1 ALLOW_UNSUPPORTED=1
+grep -q '^npx ' "$DIR/calls" && ! grep -q 'REFUSED' "$DIR/out.log"
+verdict "control: 7.3.0-rc.1 is accepted as exact" $?
 
 # Control, passing before and after: another major is not caught by this rule
 # and still reaches the installer (the stand-in).
