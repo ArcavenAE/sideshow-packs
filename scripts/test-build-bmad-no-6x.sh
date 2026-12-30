@@ -69,6 +69,21 @@ for bad in 7.0.0-01 7.0.0-.. 7.0.0-beta..1; do
     refused "${bad} is refused" "$exact" "BMAD_VERSION=${bad}" ALLOW_UNSUPPORTED=1
 done
 
+# Size limits: each main number up to 9007199254740991, the whole string up to
+# 256 characters.
+max=9007199254740991
+over=9007199254740992
+for bad in "${over}.0.0" "7.${over}.0" "7.0.${over}" 7.0.99999999999999999999; do
+    refused "${bad} is refused" "$exact" "BMAD_VERSION=${bad}" ALLOW_UNSUPPORTED=1
+done
+long="7.0.0-$(printf 'a%.0s' {1..250})" # 256 characters
+refused "257 characters are refused" "$exact" "BMAD_VERSION=${long}a" ALLOW_UNSUPPORTED=1
+for good in "${max}.0.0" "7.${max}.0" "7.0.${max}" "${long}"; do
+    run_build "BMAD_VERSION=${good}" ALLOW_UNSUPPORTED=1
+    grep -q '^npx ' "$DIR/calls" && ! grep -q 'REFUSED' "$DIR/out.log"
+    verdict "control: at the limit, ${good:0:40} (${#good} characters)" $?
+done
+
 run_build BMAD_VERSION=7.0.0-beta.1 ALLOW_UNSUPPORTED=1
 grep -q '^npx ' "$DIR/calls" && ! grep -q 'REFUSED' "$DIR/out.log"
 verdict "control: 7.0.0-beta.1 is accepted as exact" $?
