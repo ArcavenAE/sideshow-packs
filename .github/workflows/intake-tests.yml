@@ -9,6 +9,7 @@ on:
       - 'scripts/**'
       - '.github/workflows/upstream-intake.yml'
       - '.github/workflows/intake-tests.yml'
+      - 'registry/bmad-pack-support.yaml'
   workflow_dispatch:
 
 permissions:
@@ -72,3 +73,6 @@ jobs:
 
       - name: Run cap-pin tests
         run: bash scripts/test-cap-pin.sh
+
+      - name: Run bmad 7.x capture tests
+        run: bash scripts/test-build-bmad-skills.sh

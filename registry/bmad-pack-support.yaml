@@ -602,6 +602,24 @@ wrinkles:
     references:
       - https://github.com/bmad-code-org/BMAD-METHOD/releases/tag/v6.12.3
 
+# Second release line: bmad 7 ships plain skill folders, captured at the tag by
+# scripts/build-bmad-skills.sh (unsigned builds only so far). Exact versions,
+# not brackets. validated[] above and upstream-intake do not read this.
+direct_tree:
+  - version: "7.3.0"
+    upstream_commit: 8ab4695d53138a554fb473030fd11cfb47c6dafc   # commit of tag v7.3.0, not the tag object
+    content_root: skills
+    # founder is left out. gds and wds have no v7 release, so repos that use
+    # them stay on 6.12.4.
+    modules: [core-tools, method, toolsmith, creative]
+    external:
+      - module: tea
+        repo: https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise.git
+        tag: v5.0.0
+        upstream_commit: 75dbf08cf60685582e0dfe598d56d40623754cd7
+        content_root: skills
+    skipped: ["7.0.0", "7.0.1", "7.1.0", "7.2.0", "7.2.1"]
+
 # Versions whose explicit external-module pins a test build verified.
 # scripts/upstream-intake.sh dispatches a publishing build only for a version
 # listed here, and passes `pins` as the dispatch input. A version inside the

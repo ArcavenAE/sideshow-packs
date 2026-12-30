@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # check-support.sh — packaging-support pre-flight gate.
 #
-# Usage: check-support.sh <pack> <version>
+# Usage: check-support.sh <pack> <version> [direct-tree]
+#
+# With "direct-tree", only the register's direct_tree[] line is consulted
+# (exact version, built by build-bmad-skills.sh) and there is no
+# ALLOW_UNSUPPORTED override. PACK_SUPPORT_REGISTER names another register in
+# this mode only. Without it, the validated[] brackets below apply.
 #
 # Consults registry/<pack>-pack-support.yaml:
 #   - version inside a validated bracket  -> exit 0, print applicable wrinkles
@@ -24,6 +29,19 @@ command -v yq >/dev/null || { echo "error: yq required"; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REG="${SCRIPT_DIR}/../registry/${PACK}-pack-support.yaml"
+
+LINE="${3:-}"
+if [[ -n "${LINE}" ]]; then
+    [[ "${LINE}" == "direct-tree" ]] || { echo "error: unknown release line '${LINE}'"; exit 1; }
+    REG="${PACK_SUPPORT_REGISTER:-${REG}}"
+    FOUND="$(VERSION="${VERSION}" yq -r '.direct_tree[] | select(.version == strenv(VERSION)) | .version' "${REG}")"
+    if [[ "${FOUND}" == "${VERSION}" ]]; then
+        echo "[check-support] ${PACK}@${VERSION}: SUPPORTED on the direct-tree line"
+        exit 0
+    fi
+    echo "[check-support] ${PACK}@${VERSION}: UNSUPPORTED, not on the direct-tree line"
+    exit 2
+fi
 
 if [[ ! -f "${REG}" ]]; then
     echo "[check-support] WARN: no pack-support register for pack '${PACK}' (${REG})"
