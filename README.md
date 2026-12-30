@@ -76,17 +76,18 @@ added later via `aae-orc-<TBD>`.
 
 ## Local build
 
-Requires: `node` (≥ 18), `npx`, `yq`, `bash`. `cosign` optional (signing
-is skipped locally without it).
+Requires: `git`, `jq`, `yq`, `python3` 3.11 or newer, `bash`.
 
 ```sh
-# Default: bmad 6.3.0 with all modules + claude-code bindings
-BMAD_VERSION=6.3.0 scripts/build-bmad.sh
+BMAD_VERSION=7.3.0 bash scripts/build-bmad-skills.sh
 ls artifacts/
 ```
 
-Produces artifacts in `./artifacts/`. Not signed unless `COSIGN=1` and
-you have cosign configured.
+This clones the upstream release and writes an unsigned pack to
+`./artifacts/`.
+
+No new bmad 6.x packs are built: `scripts/build-bmad.sh` refuses a 6.x
+version, its 6.3.0 default included. Published 6.x packs stay usable.
 
 ## CI build
 

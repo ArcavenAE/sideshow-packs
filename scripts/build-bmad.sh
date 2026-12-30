@@ -14,7 +14,8 @@
 # attestations (keyless OIDC in CI; local runs need identity/keys).
 #
 # Environment:
-#   BMAD_VERSION   (default: 6.3.0)
+#   BMAD_VERSION   (default: 6.3.0) an exact X.Y.Z. No new bmad 6.x packs are
+#                  built, so 6.x, the default included, is refused.
 #   BMAD_MODULES   (default: the register's default_modules, read from
 #                  registry/bmad-pack-support.yaml, as CI does; empty = default)
 #   BMAD_TOOLS     (default: claude-code)
@@ -66,6 +67,31 @@ PACK_REVISION="${PACK_REVISION:-}"
 CI_USER_SENTINEL="arcaven-ci"
 if [[ -n "${PACK_REVISION}" && ! "${PACK_REVISION}" =~ ^r[0-9]+$ ]]; then
     echo "[build-bmad] FATAL: PACK_REVISION must look like r2, r3, ... (got ${PACK_REVISION})"
+    exit 1
+fi
+
+# Before anything that calls out, and with no override. Only an exact version is read.
+num='(0|[1-9][0-9]*)'
+part="(${num}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)" # one dot-separated prerelease part
+exact="^${num}\.${num}\.${num}(-${part}(\.${part})*)?$"
+
+# npm's limits (node-semver): 256 characters in all, and each of the three main
+# numbers up to 9007199254740991. Digits are counted before any comparison, so a
+# long number cannot overflow shell arithmetic.
+within_limits() {
+    local n main="${BMAD_VERSION%%-*}"
+    for n in ${main//./ }; do
+        (( ${#n} < 16 || (${#n} == 16 && n <= 9007199254740991) )) || return 1
+    done
+}
+
+# The subshell keeps LC_ALL=C to this check, so ranges and lengths mean bytes.
+if ! (LC_ALL=C; (( ${#BMAD_VERSION} <= 256 )) && [[ "${BMAD_VERSION}" =~ ${exact} ]] && within_limits); then
+    echo "[build-bmad] REFUSED: BMAD_VERSION must be an exact X.Y.Z version (got ${BMAD_VERSION})"
+    exit 1
+fi
+if [[ "${BMAD_VERSION%%.*}" == "6" ]]; then
+    echo "[build-bmad] REFUSED: bmad ${BMAD_VERSION}: no new bmad 6.x packs are built. Published 6.x packs stay usable."
     exit 1
 fi
 
