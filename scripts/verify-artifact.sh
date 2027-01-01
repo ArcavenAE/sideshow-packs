@@ -125,8 +125,12 @@ trap 'rm -rf "${EXTRACT}"' EXIT
 bash "$(dirname "$0")/unpack-pack.sh" "${TARBALL}" "${EXTRACT}/tree" \
     || { bad "the tarball was not unpacked"; exit 1; }
 if [[ -n "${TARBALL}" ]]; then
-    PY="$(tar -tzf "${TARBALL}" | grep -m1 '/pack\.yaml$' || true)"
+    PY="$(tar -tzf "${TARBALL}" | grep -m1 -E '^[^/]+/pack\.yaml$' || true)"
     if [[ -n "${PY}" ]]; then
+        PN="$(tar -xzOf "${TARBALL}" "${PY}" | yq -r '.name')"
+        [[ "${PN}" == "${PACK}" ]] \
+            && ok "pack.yaml name matches (${PN})" \
+            || bad "pack.yaml names ${PN}, install.meta says ${PACK}"
         PV="$(tar -xzOf "${TARBALL}" "${PY}" | yq -r '.version')"
         [[ "${PV}" == "${VERSION}" ]] \
             && ok "pack.yaml version matches (${PV})" \
@@ -194,7 +198,11 @@ root, manifest = sys.argv[1], sys.argv[2]
 found = {os.path.relpath(os.path.join(d, n), root) for d, _, names in os.walk(root) for n in names}
 found.discard("file-manifest.csv")
 wrong, seen = [], set()
-for line in open(manifest, encoding="utf-8").read().splitlines():
+# a row ends at a line feed; a file name may hold other separator characters
+rows = open(manifest, encoding="utf-8", newline="").read().split("\n")
+if rows[-1] == "":
+    rows.pop()
+for line in rows:
     parts = line.split(",", 2)
     if len(parts) != 3:
         wrong.append("malformed row: " + line)
