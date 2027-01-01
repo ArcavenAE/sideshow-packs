@@ -262,7 +262,8 @@ refused_entry large 'too large' UNPACK_MAX_BYTES=1024
 # folder <archive> <kind>: a good file, a folder entry that carries a size, then
 # another file. header: the size is in the entry's header. pax: only a pax record
 # gives it. hidden: the header gives it and a pax record says 0. oldstyle: a plain
-# file entry with an empty type and a name ending in "/", which reads as a folder.
+# file entry with an empty type and a name ending in "/". A pax size record and
+# the empty type are each refused before the folder size rule is reached.
 folder() {
     python3 -I - "$1" "$2" <<'PY'
 import gzip, sys, tarfile
@@ -302,20 +303,27 @@ for suffix in tar tar.gz; do
     for kind in header pax hidden oldstyle; do
         d="$DIR/r11-folder-$kind-$suffix"
         folder "$d.$suffix" "$kind"
-        if ! unpack "$d.$suffix" "$d" && grep -q 'folder entry with a size' "$DIR/r11.out" \
+        case "$kind" in
+            header) why='folder entry with a size' ;;
+            oldstyle) why='old entry type' ;;
+            *) why='size given by a pax record' ;;
+        esac
+        if ! unpack "$d.$suffix" "$d" && grep -q "$why" "$DIR/r11.out" \
             && [[ ! -e "$d/p/hello.sh" ]]; then
             ok "R11 $kind folder size .$suffix refused with nothing unpacked"
-        else bad "R11 a folder entry with a size ($kind, .$suffix) is not refused" "$DIR/r11.out"; fi
+        else bad "R11 $kind folder size .$suffix is not refused as: $why" "$DIR/r11.out"; fi
     done
 done
 
-# named <archive> <kind>: a good file, an entry with an empty type whose name
-# comes from its header, a pax record or a GNU long name, then another file. The
-# outermost record that names the entry wins; a name ending in "/" is a folder.
+# named <archive> <kind>: a good file, then <kind>, then another file. old-*:
+# an entry with the empty type, named by its header, a pax record or a GNU long
+# name. size-*: a pax record gives a size. ok-*: plain and folder types with no
+# size record. damaged-*: input that cannot be read.
 named() {
     python3 -I - "$1" "$2" <<'PY'
 import gzip, sys, tarfile
 out, kind = sys.argv[1], sys.argv[2]
+REG, DIR, OLD = tarfile.REGTYPE, tarfile.DIRTYPE, tarfile.AREGTYPE
 
 def block(name, type_, size):
     m = tarfile.TarInfo(name)
@@ -325,82 +333,124 @@ def block(name, type_, size):
 def padded(data):
     return data + b"\0" * (-len(data) % 512)
 
-def pax(**records):
+def pax(type_=tarfile.XHDTYPE, **records):
     body = b""
     for key, value in records.items():
-        rest = (" %s=%s\n" % (key, value)).encode()
+        rest = (" %s=%s\n" % (key.replace("__", "."), value)).encode()
         n = len(rest) + len(str(len(rest)))
         n = len(rest) + len(str(n))
         body += str(n).encode() + rest
-    return block("pax", tarfile.XHDTYPE, len(body)) + padded(body)
+    return block("pax", type_, len(body)) + padded(body)
+
+def glob(**records):
+    return pax(tarfile.XGLTYPE, **records)
 
 def long(name):
     body = name.encode() + b"\0"
     return block("././@LongLink", tarfile.GNUTYPE_LONGNAME, len(body)) + padded(body)
 
-def entry(name, size, data=None):
-    """An empty-type entry; data defaults to as many bytes as the header says."""
-    return block(name, tarfile.AREGTYPE, size) + padded(b"x" * size if data is None else data)
+def entry(name, size, data=None, type_=OLD):
+    """An entry; data defaults to as many bytes as the header says."""
+    return block(name, type_, size) + padded(b"x" * size if data is None else data)
 
-def no_number():
-    e = entry("p/sub", 0)
-    return pax(path="p/sub/") + e[:124] + b"zzzzzzzzzzz\0" + e[136:]
+def reg(name, size=1):
+    return entry(name, size, type_=REG)
 
+def folder(name):
+    return entry(name, 0, type_=DIR)
+
+def no_number(e):
+    """e with a size field that is not a number and a checksum that matches."""
+    head = bytearray(e[:512])
+    head[124:136] = b"zzzzzzzzzzz\0"
+    head[148:156] = b" " * 8
+    head[148:156] = b"%06o\0 " % sum(head)
+    return bytes(head) + e[512:]
+
+realsize, sparsesize = "GNU__sparse__realsize", "GNU__sparse__size"
 kinds = {
-    "paxname": lambda: pax(path="p/sub/") + entry("p/sub", 512),
-    "gnuname": lambda: long("p/sub/") + entry("p/sub", 512),
-    "paxzero": lambda: pax(path="p/sub/", size="0") + entry("p/sub", 512, b""),
-    "gnuzero": lambda: long("p/sub/") + pax(size="0") + entry("p/sub", 512, b""),
-    "paxraw": lambda: pax(comment="c") + entry("p/sub/", 512),
-    "gnuraw": lambda: long("p/sub/") + entry("p/sub/", 512),
-    "gnuover": lambda: long("p/sub/") + pax(path="p/sub") + entry("p/sub", 512),
-    "empty-paxname": lambda: pax(path="p/sub/") + entry("p/sub", 0),
-    "empty-gnuname": lambda: long("p/sub/") + entry("p/sub", 0),
-    "empty-paxraw": lambda: pax(comment="c") + entry("p/sub/", 0),
-    "empty-bare": lambda: entry("p/sub/", 0),
-    "file-gnuover": lambda: long("p/file") + pax(path="p/file/") + entry("p/file", 1),
-    "file-paxover": lambda: pax(path="p/file") + long("p/file/") + entry("p/file", 1),
+    "old-paxname": lambda: pax(path="p/sub/") + entry("p/sub", 512),
+    "old-gnuname": lambda: long("p/sub/") + entry("p/sub", 512),
+    "old-paxraw": lambda: pax(comment="c") + entry("p/sub/", 512),
+    "old-gnuraw": lambda: long("p/sub/") + entry("p/sub/", 512),
+    "old-gnuover": lambda: long("p/sub/") + pax(path="p/sub") + entry("p/sub", 512),
+    "old-empty-paxname": lambda: pax(path="p/sub/") + entry("p/sub", 0),
+    "old-empty-gnuname": lambda: long("p/sub/") + entry("p/sub", 0),
+    "old-empty-paxraw": lambda: pax(comment="c") + entry("p/sub/", 0),
+    "old-empty-bare": lambda: entry("p/sub/", 0),
+    "old-file": lambda: entry("p/file", 1),
+    "old-file-gnuover": lambda: long("p/file") + pax(path="p/file/") + entry("p/file", 1),
+    "old-file-paxover": lambda: pax(path="p/file") + long("p/file/") + entry("p/file", 1),
+    "old-global": lambda: glob(path="p/sub/") + entry("p/sub", 0),
+    "old-globalraw": lambda: glob(path="p/file") + entry("p/sub/", 0),
+    "old-unslash-pax": lambda: pax(path="p/file") + entry("p/sub/", 0),
+    "old-unslash-gnu": lambda: long("p/file") + entry("p/sub/", 512),
+    "size-paxzero": lambda: pax(path="p/sub/", size="0") + entry("p/sub", 512, b""),
+    "size-gnuzero": lambda: long("p/sub/") + pax(size="0") + entry("p/sub", 512, b""),
+    "size-file": lambda: pax(size="1") + reg("p/file"),
+    "size-global": lambda: glob(size="1") + reg("p/file"),
+    "size-inherited": lambda: glob(size="1") + pax(comment="c") + reg("p/file"),
+    "size-zero": lambda: pax(size="0") + reg("p/file", 0),
+    "size-nan": lambda: pax(size="zz") + reg("p/file", 0),
+    "size-between": lambda: pax(size="0") + long("p/file") + reg("p/file", 0),
+    "size-outer": lambda: pax(comment="c") + pax(size="0") + long("p/file") + reg("p/file", 0),
+    "size-folder": lambda: pax(size="0") + folder("p/sub"),
+    "size-realsize": lambda: pax(**{realsize: "0"}) + reg("p/file", 0),
+    "size-realsize-global": lambda: glob(**{realsize: "0"}) + reg("p/file", 0),
+    "size-realsize-nan": lambda: pax(**{realsize: "zz"}) + reg("p/file", 0),
+    "size-sparse": lambda: pax(**{sparsesize: "0"}) + reg("p/file", 0),
+    "size-sparse-global": lambda: glob(**{sparsesize: "0"}) + reg("p/file", 0),
+    "ok-file": lambda: reg("p/file"),
+    "ok-file-gnu": lambda: long("p/file") + reg("p/x"),
+    "ok-file-pax": lambda: pax(path="p/file") + reg("p/x"),
+    "ok-folder": lambda: folder("p/sub/"),
+    "ok-folder-gnu": lambda: long("p/sub/") + folder("p/x"),
+    "ok-folder-pax": lambda: pax(path="p/sub/") + folder("p/x"),
+    "ok-zero": lambda: reg("p/file", 0),
     # damaged: a size field that is not a number, and a long name cut short
-    "damaged-size": no_number,
+    "damaged-size": lambda: pax(path="p/sub/") + no_number(entry("p/sub", 0)),
+    "damaged-number": lambda: no_number(reg("p/file", 0)),
     "damaged-name": lambda: long("p/" + "n" * 600 + "/")[:700],
 }
-data = block("p/hello.sh", tarfile.REGTYPE, 1) + padded(b"x") + kinds[kind]()
+data = block("p/hello.sh", REG, 1) + padded(b"x") + kinds[kind]()
 if kind != "damaged-name":
-    data += block("p/after", tarfile.REGTYPE, 1) + padded(b"x") + b"\0" * 1024
+    data += block("p/after", REG, 1) + padded(b"x") + b"\0" * 1024
 with open(out, "wb") as f:
     f.write(gzip.compress(data) if out.endswith(".gz") else data)
 PY
 }
+# refused_named <kind> <suffix> <message>
+refused_named() {
+    local d="$DIR/r11-named-$1-$2"
+    named "$d.$2" "$1"
+    if ! unpack "$d.$2" "$d" && grep -q "^\[unpack-pack\] $3" "$DIR/r11.out" \
+        && ! grep -q Traceback "$DIR/r11.out" && [[ ! -e "$d/p/hello.sh" ]]; then
+        ok "R11 $1 .$2 refused with nothing unpacked"
+    else bad "R11 $1 .$2 is not refused as: $3" "$DIR/r11.out"; fi
+}
 for suffix in tar tar.gz; do
-    for kind in paxname gnuname paxzero gnuzero paxraw gnuraw gnuover; do
-        d="$DIR/r11-named-$kind-$suffix"
-        named "$d.$suffix" "$kind"
-        if ! unpack "$d.$suffix" "$d" && grep -q 'folder entry with a size' "$DIR/r11.out" \
-            && [[ ! -e "$d/p/hello.sh" ]]; then
-            ok "R11 $kind folder size .$suffix refused with nothing unpacked"
-        else bad "R11 a folder named by $kind with a size (.$suffix) is not refused" "$DIR/r11.out"; fi
+    for kind in paxname gnuname paxraw gnuraw gnuover empty-paxname empty-gnuname empty-paxraw \
+        empty-bare file file-gnuover file-paxover global globalraw unslash-pax unslash-gnu; do
+        refused_named "old-$kind" "$suffix" 'old entry type'
     done
-    for kind in empty-paxname empty-gnuname empty-paxraw empty-bare; do
-        d="$DIR/r11-named-$kind-$suffix"
-        named "$d.$suffix" "$kind"
-        if unpack "$d.$suffix" "$d" && [[ -d "$d/p/sub" && -f "$d/p/after" ]]; then
-            ok "R11 $kind .$suffix unpacks as a folder"
-        else bad "R11 $kind .$suffix does not unpack as a folder" "$DIR/r11.out"; fi
+    for kind in paxzero gnuzero file global inherited zero nan between outer folder \
+        realsize realsize-global realsize-nan sparse sparse-global; do
+        refused_named "size-$kind" "$suffix" 'size given by a pax record'
     done
-    for kind in file-gnuover file-paxover; do
-        d="$DIR/r11-named-$kind-$suffix"
-        named "$d.$suffix" "$kind"
-        if unpack "$d.$suffix" "$d" && [[ -f "$d/p/file" && -f "$d/p/after" ]]; then
-            ok "R11 $kind .$suffix unpacks as a file"
-        else bad "R11 $kind .$suffix does not unpack as a file" "$DIR/r11.out"; fi
+    for kind in damaged-size damaged-number damaged-name; do
+        refused_named "$kind" "$suffix" ''
     done
-    for kind in damaged-size damaged-name; do
+    for kind in ok-file ok-file-gnu ok-file-pax ok-zero ok-folder ok-folder-gnu ok-folder-pax; do
         d="$DIR/r11-named-$kind-$suffix"
         named "$d.$suffix" "$kind"
-        if ! unpack "$d.$suffix" "$d" && grep -q '^\[unpack-pack\]' "$DIR/r11.out" \
-            && ! grep -q Traceback "$DIR/r11.out" && [[ ! -e "$d/p/hello.sh" ]]; then
-            ok "R11 $kind .$suffix refused with a message"
-        else bad "R11 $kind .$suffix is not refused cleanly" "$DIR/r11.out"; fi
+        case "$kind" in
+            ok-folder*) made() { [[ -d "$d/p/sub" ]]; } ;;
+            ok-zero) made() { [[ -f "$d/p/file" && ! -s "$d/p/file" ]]; } ;;
+            *) made() { [[ -f "$d/p/file" && "$(cat "$d/p/file")" == x ]]; } ;;
+        esac
+        if unpack "$d.$suffix" "$d" && made && [[ -f "$d/p/after" ]]; then
+            ok "R11 $kind .$suffix unpacks"
+        else bad "R11 $kind .$suffix does not unpack" "$DIR/r11.out"; fi
     done
 done
 
