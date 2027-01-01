@@ -47,6 +47,9 @@ jobs:
       - name: Run pack check tests
         run: bash scripts/test-check-pack.sh
 
+      - name: Run clean machine test cases
+        run: bash scripts/test-try-pack.sh
+
       - name: Run scenario tests
         run: bash scripts/test-upstream-intake.sh
 

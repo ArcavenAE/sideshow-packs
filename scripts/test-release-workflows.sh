@@ -133,6 +133,10 @@ test:
       env:
         PACK_DIR: ${{ runner.temp }}/checked
       run: bash scripts/unpack-pack.sh "${PACK_DIR}"/*-arcaven.tar.gz "${RUNNER_TEMP}/try"
+    - name: Try the pack
+      env:
+        PACK_DIR: ${{ runner.temp }}/checked
+      run: bash scripts/try-pack.sh "${PACK_DIR}"
 sign:
   needs: [check, test]
   if: inputs.sign
@@ -438,6 +442,10 @@ planted intake_chmod_first '.jobs.intake.steps += [{"run": "wget -qO /tmp/t http
 planted containers_allowed 'del(.jobs.build.steps[0].with."disable-sudo-and-containers")' 'containers are not disabled'
 planted check_containers_allowed 'del(.jobs.check.steps[0].with."disable-sudo-and-containers")' 'check: sudo and containers are not disabled'
 planted test_compare_continues '(.jobs.test.steps[] | select(.name == "Compare the hashes"))."continue-on-error" = true' 'test: the job differs'
+planted try_removed 'del(.jobs.test.steps[] | select(.name == "Try the pack"))' 'test: the job differs'
+planted try_ignored '(.jobs.test.steps[] | select(.name == "Try the pack")).run += " || true"' 'test: the job differs'
+planted one_system '.jobs.test.strategy.matrix.os = ["ubuntu-latest"]' 'test: the job differs'
+planted sign_without_test '.jobs.sign.needs = ["check"]' 'sign: the job differs'
 planted test_unpack_skipped '(.jobs.test.steps[] | select(.name == "Unpack the archive")).if = "false"' 'test: the job differs'
 planted unpack_ignored '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run += " || true"' 'test: the job differs'
 planted verify_ignored '(.jobs.test.steps[] | select(.name == "Compare the hashes")).run += "; true"' 'test: the job differs'
