@@ -119,6 +119,18 @@ if change == "missing": del entries["/a.md"]
 if change == "mode": entries["/run.sh"] = ("f", 0o644, b"run\n")
 if change == "type": entries["/a.md"] = ("d", 0o644, b"")
 if change == "renamed": entries["/b.md"] = entries.pop("/a.md")
+# a file the published archive lacks, beside its published companion
+name, listed = "/exec-manifest.txt", b"755 run.sh\n"
+if change.startswith("exec"): entries[name] = ("f", 0o644, listed)
+if change == "exec-changed": entries[name] = ("f", 0o644, b"755 other.sh\n")
+if change == "exec-short": entries[name] = ("f", 0o644, listed[:-1])
+if change == "exec-empty": entries[name] = ("f", 0o644, b"")
+if change == "exec-mode": entries[name] = ("f", 0o755, listed)
+if change == "exec-folder": entries[name] = ("d", 0o644, b"")
+if change == "exec-nested": entries["/sub" + name] = entries.pop(name)
+if change == "exec-third": entries["/third.md"] = ("f", 0o644, b"x\n")
+if change == "exec-byte": entries["/a.md"] = ("f", 0o644, b"b\n")
+if change == "exec-missing": del entries["/a.md"]
 with tarfile.open(out, "w:gz") as tar:
     def add(name, kind, mode, data):
         m = tarfile.TarInfo(name)
@@ -143,11 +155,14 @@ vsdd_dir() {
 }
 make_tar "$DIR/published.tar.gz" none 0
 SUM="$(sum_of "$DIR/published.tar.gz")"
+printf '755 run.sh\n' > "$DIR/pub-exec.txt"
+EXEC_SUM="$(sum_of "$DIR/pub-exec.txt")"
 # vsdd <dir> <extra env assignments>: sign as vsdd-factory rc.25 against the published archive
 vsdd() {
     local d="$1"
     shift
-    sign "$d" "$DIR/r13.out" PACK=vsdd-factory VERSION="$VV" PUBLISHED="$DIR/published.tar.gz" PUBLISHED_SHA256="$SUM" "$@"
+    sign "$d" "$DIR/r13.out" PACK=vsdd-factory VERSION="$VV" PUBLISHED="$DIR/published.tar.gz" PUBLISHED_SHA256="$SUM" \
+        PUBLISHED_EXEC="$DIR/pub-exec.txt" PUBLISHED_EXEC_SHA256="$EXEC_SUM" "$@"
 }
 
 vsdd_dir "$DIR/r13" "$VA" none
@@ -210,6 +225,27 @@ H="$(hashes "$DIR/r13-two")"
 echo second > "$DIR/r13-two/testpack-0.0.1-arcaven.tar.gz"
 if ! vsdd "$DIR/r13-two" && signed_nothing; then ok "R13 a second archive refused"
 else bad "R13 a second archive" "$DIR/r13.out"; fi
+
+echo "=== R14: rc.25 may hold one extra file only while it equals its published companion ==="
+vsdd_dir "$DIR/r14" "$VA" exec
+H="$(hashes "$DIR/r14")"
+if vsdd "$DIR/r14" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+    ok "R14 an extra exec-manifest.txt equal to the published companion is signed"
+else bad "R14 equal companion signed" "$DIR/r13.out"; fi
+refused13 "no published companion named" 'published companion' "$DIR/r14" PUBLISHED_EXEC=
+refused13 "a published companion that is not there" 'published companion' "$DIR/r14" PUBLISHED_EXEC="$DIR/none.txt"
+refused13 "no companion hash" 'published companion' "$DIR/r14" PUBLISHED_EXEC_SHA256=
+refused13 "another companion hash" 'published companion' "$DIR/r14" PUBLISHED_EXEC_SHA256="$(printf '%064d' 0)"
+# the run's own copy, offered as the published one, does not pass the pin
+printf '755 other.sh\n' > "$DIR/own-exec.txt"
+vsdd_dir "$DIR/r14-own" "$VA" exec-changed
+H="$(hashes "$DIR/r14-own")"
+refused13 "the run's own copy offered as the companion" 'published companion' "$DIR/r14-own" PUBLISHED_EXEC="$DIR/own-exec.txt"
+for change in exec-changed exec-short exec-empty exec-mode exec-folder exec-nested exec-third exec-byte exec-missing; do
+    vsdd_dir "$DIR/r14-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r14-$change")"
+    refused13 "stops: $change" 'does not match the published' "$DIR/r14-$change"
+done
 
 echo "=== R5: publish refuses every pack ==="
 fixture "$DIR/r5"

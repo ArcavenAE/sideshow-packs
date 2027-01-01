@@ -189,6 +189,9 @@ sign:
         wget -qO "${RUNNER_TEMP}/published.tar.gz" \
           https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/vsdd-factory-1.0.0-rc.25-arcaven.tar.gz
         echo "6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1  ${RUNNER_TEMP}/published.tar.gz" | sha256sum -c
+        wget -qO "${RUNNER_TEMP}/published-exec-manifest.txt" \
+          https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/exec-manifest.txt
+        echo "2ba973bed5359fa8f597c2a39a18c03bbf57762ecc16d3d345d6044325c670b2  ${RUNNER_TEMP}/published-exec-manifest.txt" | sha256sum -c
     - name: Sign
       id: sign
       env:
@@ -201,6 +204,8 @@ sign:
         PACK_DIR: ${{ runner.temp }}/checked
         PUBLISHED: ${{ runner.temp }}/published.tar.gz
         PUBLISHED_SHA256: 6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1
+        PUBLISHED_EXEC: ${{ runner.temp }}/published-exec-manifest.txt
+        PUBLISHED_EXEC_SHA256: 2ba973bed5359fa8f597c2a39a18c03bbf57762ecc16d3d345d6044325c670b2
       run: bash scripts/sign-pack.sh "${PACK_DIR}"
     - name: Attest provenance (GitHub native)
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
