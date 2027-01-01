@@ -1,0 +1,13 @@
+# Placeholder at the path of the retired build workflow. It does nothing.
+# scripts/test-release-workflows.sh expects it to stay as written.
+name: Build pack (retired)
+on:
+  push:
+    branches: [retired-placeholder]
+permissions: {}
+jobs:
+  retired:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"

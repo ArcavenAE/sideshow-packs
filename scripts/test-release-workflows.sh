@@ -266,6 +266,7 @@ problems() { # workflow-dir
     elif [[ "$(yq -o json '.' "$wd/build-pack.yml" | jq -S -c .)" != "$(yq -o json '.' "$DIR/placeholder.yml" | jq -S -c .)" ]]; then
         echo "build-pack.yml is not the empty placeholder"
     fi
+    [[ -f "$wd/build-pack.yaml" ]] && echo "build-pack.yaml is present"
     for f in reattest-release.yml reattest-release.yaml; do
         [[ -f "$wd/$f" ]] && echo "$f is still present"
     done
@@ -478,6 +479,7 @@ new_workflow new_job_writer '{"on": "push", "permissions": {}, "jobs": {"a": {"p
 new_workflow new_write_all '{"on": "push", "permissions": "write-all", "jobs": {"a": {"steps": []}}}' 'added.yml workflow: asks for write-all'
 new_workflow new_default_rights '{"on": "push", "jobs": {"a": {"steps": []}}}' 'added.yml a: no permissions are set'
 new_workflow new_yaml_signer '{"on": "push", "permissions": {"id-token": "write"}, "jobs": {"a": {"steps": []}}}' 'added.yaml workflow id-token' added.yaml
+new_workflow placeholder_twin '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'build-pack.yaml is present' build-pack.yaml
 new_workflow retired_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yml is still present' reattest-release.yml
 new_workflow retired_yaml_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yaml is still present' reattest-release.yaml
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
