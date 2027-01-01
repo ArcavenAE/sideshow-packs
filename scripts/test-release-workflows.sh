@@ -242,10 +242,34 @@ publish:
 YML
 yq -o json '.' "$DIR/expected.yml" > "$DIR/expected.json" || { echo "FAIL: the written list is not readable"; exit 1; }
 
+# build-pack.yml is a placeholder at the retired workflow's path. It has to stay,
+# and stay empty of effect.
+cat > "$DIR/placeholder.yml" <<'YML'
+name: Build pack (retired)
+on:
+  push:
+    branches: [retired-placeholder]
+permissions: {}
+jobs:
+  retired:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
+YML
+
 # Each line printed is one problem; no output means the files pass.
 problems() { # workflow-dir
     local wd="$1" rp="$1/release-pack.yml" j f
-    [[ -f "$wd/build-pack.yml" ]] && echo "build-pack.yml is still present"
+    if [[ ! -f "$wd/build-pack.yml" ]]; then
+        echo "build-pack.yml placeholder is missing"
+    elif ! j="$(yq -o json '.' "$wd/build-pack.yml")"; then
+        # yq can print a good first document and then fail on the rest
+        echo "build-pack.yml is not readable YAML"
+    elif [[ "$(jq -S -c . <<<"$j")" != "$(yq -o json '.' "$DIR/placeholder.yml" | jq -S -c .)" ]]; then
+        echo "build-pack.yml is not the empty placeholder"
+    fi
+    [[ -f "$wd/build-pack.yaml" ]] && echo "build-pack.yaml is present"
     for f in reattest-release.yml reattest-release.yaml; do
         [[ -f "$wd/$f" ]] && echo "$f is still present"
     done
@@ -458,9 +482,31 @@ new_workflow new_job_writer '{"on": "push", "permissions": {}, "jobs": {"a": {"p
 new_workflow new_write_all '{"on": "push", "permissions": "write-all", "jobs": {"a": {"steps": []}}}' 'added.yml workflow: asks for write-all'
 new_workflow new_default_rights '{"on": "push", "jobs": {"a": {"steps": []}}}' 'added.yml a: no permissions are set'
 new_workflow new_yaml_signer '{"on": "push", "permissions": {"id-token": "write"}, "jobs": {"a": {"steps": []}}}' 'added.yaml workflow id-token' added.yaml
+new_workflow placeholder_twin '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'build-pack.yaml is present' build-pack.yaml
 new_workflow retired_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yml is still present' reattest-release.yml
 new_workflow retired_yaml_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yaml is still present' reattest-release.yaml
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
+planted placeholder_trigger '.on.push.tags = ["x-v*"]' 'build-pack.yml is not the empty placeholder' build-pack.yml
+planted placeholder_rights '.permissions.contents = "write"' 'build-pack.yml is not the empty placeholder' build-pack.yml
+planted placeholder_runs 'del(.jobs.retired.if)' 'build-pack.yml is not the empty placeholder' build-pack.yml
+planted placeholder_hand_start '.on.workflow_dispatch = {}' 'build-pack.yml is not the empty placeholder' build-pack.yml
+mkdir -p "$DIR/no_placeholder"
+cp "$ROOT"/.github/workflows/release-pack.yml "$DIR/no_placeholder/"
+if grep -qF 'build-pack.yml placeholder is missing' <<<"$(problems "$DIR/no_placeholder")"; then
+    ok "W2 no_placeholder"
+else
+    bad "W2 no_placeholder not reported"
+fi
+d="$DIR/placeholder_broken_line"
+mkdir -p "$d"
+cp "$ROOT"/.github/workflows/* "$d/"
+printf '%s\n' '--- [' >> "$d/build-pack.yml"
+out="$(problems "$d" 2>/dev/null)"
+if grep -qF 'build-pack.yml is not readable YAML' <<<"$out"; then
+    ok "W2 placeholder_broken_line"
+else
+    bad "W2 placeholder_broken_line not reported" "$out"
+fi
 planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
 echo "=== W3: every job's guard refuses any ref but main ==="
