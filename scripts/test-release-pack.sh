@@ -35,7 +35,7 @@ sign() { # dir output-file, extra env assignments
     local d="$1" out="$2"
     shift 2
     : > "$DIR/cosign-calls"
-    env PACK=testpack EVENT=workflow_dispatch ACTOR=a-person COSIGN="$DIR/cosign" PACK_HASHES="$H" "$@" \
+    env PACK=testpack VERSION=0.0.1 EVENT=workflow_dispatch ACTOR=a-person COSIGN="$DIR/cosign" PACK_HASHES="$H" "$@" \
         bash "$SD/sign-pack.sh" "$d" > "$out" 2>&1
 }
 signed_nothing() { [[ ! -s "$DIR/cosign-calls" ]]; }
@@ -80,9 +80,9 @@ refuses() { # name pattern, env assignments
         ok "R4 $name"
     else bad "R4 $name" "$DIR/r4.out"; fi
 }
-refuses "bmad refused" 'only testpack' PACK=bmad
-refuses "vsdd-factory refused" 'only testpack' PACK=vsdd-factory
-refuses "wardrobe refused" 'only testpack' PACK=wardrobe
+refuses "bmad refused" 'signed for now' PACK=bmad
+refuses "vsdd-factory refused" 'signed for now' PACK=vsdd-factory
+refuses "wardrobe refused" 'signed for now' PACK=wardrobe
 refuses "a run started by the intake is refused" 'by hand' ACTOR='github-actions[bot]'
 refuses "an unnamed actor is refused" 'by hand' ACTOR=
 refuses "another event is refused" 'by hand' EVENT=schedule
@@ -95,13 +95,56 @@ echo "=== R7: the archive must be a testpack, whatever the pack input says ==="
 fixture "$DIR/r7"
 mv "$DIR/r7/testpack-0.0.1-arcaven.tar.gz" "$DIR/r7/bmad-7.3.0-arcaven.tar.gz"
 H="$(hashes "$DIR/r7")"
-refuses_dir "R7 another pack's archive" 'not a testpack archive' "$DIR/r7"
+refuses_dir "R7 another pack's archive" 'not .*archive' "$DIR/r7"
 
 echo "=== R8: a listed file that is gone is refused ==="
 fixture "$DIR/r8"
 H="$(hashes "$DIR/r8")"
 mv "$DIR/r8/exec-manifest.txt" "$DIR/r8.gone"
 refuses_dir "R8 missing file" 'missing: exec-manifest.txt' "$DIR/r8"
+
+echo "=== R13: bmad at exactly 7.3.0 is signed, and nothing else new ==="
+bmad_fixture() { # dir archive-name
+    fixture "$1"
+    mv "$1/testpack-0.0.1-arcaven.tar.gz" "$1/$2"
+}
+bmad_fixture "$DIR/r13" bmad-7.3.0-arcaven.tar.gz
+H="$(hashes "$DIR/r13")"
+if sign "$DIR/r13" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]] \
+    && grep -q 'attest-blob .*bmad-7\.3\.0-arcaven\.tar\.gz\.attest\.v2\.bundle' "$DIR/cosign-calls"; then
+    ok "R13 bmad 7.3.0 signed"
+else bad "R13 bmad 7.3.0" "$DIR/r13.out"; fi
+# refuses13 <name> <pattern> <env assignments>: the archive is a good bmad 7.3.0
+refuses13() {
+    local name="$1" pattern="$2"
+    shift 2
+    if ! sign "$DIR/r13" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 "$@" && grep -q "$pattern" "$DIR/r13.out" && signed_nothing; then
+        ok "R13 $name"
+    else bad "R13 $name" "$DIR/r13.out"; fi
+}
+for v in 7.3.1 7.3 7.3.0-r2 7.3.00 07.3.0 v7.3.0 6.12.4 ' 7.3.0' '7.3.0 ' '7.3.*' '?.3.0' $'7.3.0\n7.3.1' $'7.3.0\r' ''; do
+    refuses13 "version $(printf '%q' "$v") refused" 'signed for now' VERSION="$v"
+done
+for p in 'bmad ' BMAD 'b*' '' vsdd-factory wardrobe; do
+    refuses13 "pack $(printf '%q' "$p") at 7.3.0 refused" 'signed for now' PACK="$p"
+done
+refuses13 "a run started by the intake is refused" 'by hand' ACTOR='github-actions[bot]'
+refuses13 "the testpack input with a bmad archive is refused" 'not .*archive' PACK=testpack
+n=0
+for a in bmad-7.3.1-arcaven.tar.gz bmad-7.3.0x-arcaven.tar.gz xbmad-7.3.0-arcaven.tar.gz bmad-7.3.0-r2-arcaven.tar.gz; do
+    n=$((n + 1))
+    bmad_fixture "$DIR/r13-$n" "$a"
+    H="$(hashes "$DIR/r13-$n")"
+    if ! sign "$DIR/r13-$n" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 && grep -q 'not .*archive' "$DIR/r13.out" && signed_nothing; then
+        ok "R13 archive $a refused"
+    else bad "R13 archive $a" "$DIR/r13.out"; fi
+done
+bmad_fixture "$DIR/r13-two" bmad-7.3.0-arcaven.tar.gz
+H="$(hashes "$DIR/r13-two")"
+echo second > "$DIR/r13-two/testpack-0.0.1-arcaven.tar.gz"
+if ! sign "$DIR/r13-two" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 && signed_nothing; then
+    ok "R13 a second archive refused"
+else bad "R13 a second archive" "$DIR/r13.out"; fi
 
 echo "=== R5: publish refuses every pack ==="
 fixture "$DIR/r5"

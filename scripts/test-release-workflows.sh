@@ -186,6 +186,7 @@ sign:
       id: sign
       env:
         PACK: ${{ inputs.pack }}
+        VERSION: ${{ inputs.version }}
         EVENT: ${{ github.event_name }}
         ACTOR: ${{ github.actor }}
         PACK_HASHES: ${{ needs.check.outputs.hashes }}
@@ -202,6 +203,7 @@ sign:
         name: signed
         path: ${{ runner.temp }}/checked
         if-no-files-found: error
+        retention-days: 1
 publish:
   needs: [check, sign]
   if: inputs.publish
