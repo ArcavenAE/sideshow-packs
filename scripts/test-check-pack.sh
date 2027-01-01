@@ -314,7 +314,7 @@ yq 'del(.validated[0].upstream_commit)' "${DIR}/vsdd.yaml" > "${DIR}/vnopin.yaml
 out="${DIR}/ck-vnopin"; VSDD_REG="${DIR}/vnopin.yaml" run_check vsdd-factory "${VSDD_V}" "${DIR}/good-vsdd" "$out"
 refused "N2 vsdd-factory with no pinned commit" "no pinned commit"
 out="${DIR}/ck-wd-committed"; WD_REG="" WD_MARK="${DIR}/mark-committed" \
-    run_check wardrobe "${WD_V}" "${DIR}/good-wardrobe" "$out"
+    run_check wardrobe 0.0.0-unpinned "${DIR}/good-wardrobe" "$out"
 refused "N3 wardrobe, which the committed register does not pin" "no pinned commit"
 check_eq "N3 no code from the source ran" "" "$(cat "${DIR}/mark-committed" 2>/dev/null)"
 

@@ -2,8 +2,9 @@ name: Release pack
 
 # Builds one pack in separate jobs, each with only the permissions it needs:
 #   build    fetches and runs upstream code; reads the repository, nothing else
-#   check    our scripts only; compares the build with the pinned sources, writes the
-#            release files and records a hash for each
+#   check    compares the build with the pinned sources, writes the release files and
+#            records a hash for each; runs our scripts only, which for wardrobe
+#            includes the fetched packer at the pinned commit
 #   test     unpacks the checked archive on clean macOS and Ubuntu
 #   sign     compares the hashes, then signs
 #   publish  compares the hashes; refuses every pack for now

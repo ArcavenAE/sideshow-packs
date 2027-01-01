@@ -4,7 +4,8 @@
 #
 # The pack is put together a second time, here, by this repository's own scripts
 # from the commits the register pins (the testpack has no upstream, so it is put
-# together from this repository's own files). The build's archive must hold
+# together from this repository's own files). For wardrobe that also runs the
+# packer in the wardrobe repository, only at the pinned commit. The build's archive must hold
 # exactly the same paths, types, modes and contents, as one archive with nothing
 # after its last entry. <out-dir> gets the files made here; nothing the build
 # wrote is copied.
@@ -32,6 +33,21 @@ case "${PACK}" in
     bmad) BMAD_VERSION="${VERSION}" OUT_DIR="${OWN}" bash "${SD}/build-bmad-skills.sh" ;;
     # an empty expected commit makes the build take the register's pin
     vsdd-factory) VSDD_VERSION="${VERSION}" EXPECTED_UPSTREAM_SHA="" OUT_DIR="${OWN}" bash "${SD}/build-vsdd-factory.sh" ;;
+    wardrobe)
+        # the build runs the fetched scripts/pack.sh, so one full pinned commit
+        # is required before anything is fetched
+        register="${WARDROBE_REGISTER:-${SD}/../registry/wardrobe-pack-support.yaml}"
+        entry='[.validated[] | select(.min == strenv(VERSION) and .max == strenv(VERSION))]'
+        count="$(VERSION="${VERSION}" yq "${entry} | length" "${register}")" \
+            || die "cannot read the register: ${register}"
+        [[ "${count}" != 0 ]] || die "no pinned commit for wardrobe ${VERSION} in the register"
+        [[ "${count}" == 1 ]] || die "more than one register entry for wardrobe ${VERSION}"
+        pin="$(VERSION="${VERSION}" yq -r "${entry} | .[0].upstream_commit // \"\"" "${register}")"
+        [[ -n "${pin}" ]] || die "no pinned commit for wardrobe ${VERSION} in the register"
+        [[ "${pin}" =~ ^[0-9a-f]{40}$ ]] || die "not a full commit for wardrobe ${VERSION}: ${pin}"
+        # the build refuses a tag at any other commit before it runs pack.sh
+        WARDROBE_VERSION="${VERSION}" EXPECTED_UPSTREAM_SHA="${pin}" OUT_DIR="${OWN}" bash "${SD}/build-wardrobe.sh"
+        ;;
     testpack) VERSION="${VERSION}" OUT_DIR="${OWN}" bash "${SD}/build-testpack.sh" ;;
     *) die "no register pins the sources of ${PACK}, so it cannot be checked" ;;
 esac
