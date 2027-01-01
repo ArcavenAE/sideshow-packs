@@ -79,6 +79,7 @@ altered binary "printf '\\0\\0/tmp/bmad-skills-a1B2c3/src\\0' > blob.bin"
 refused "P4 inside a binary file" "build machine path in blob.bin"
 altered upstream "printf '\\0/Users/runner/work/vsdd-factory/vsdd-factory/src\\0/home/runner/.cargo/registry\\0' > blob.bin"
 check_eq "P5 another project's own build path passes" 0 "${rc}"
+has "P5 the script ran" "ran hello.sh" "${log}"
 
 echo "=== X: executable bits ==="
 altered lost "chmod 644 hello.sh"
@@ -113,9 +114,11 @@ refused "W5 a script that fails" "hello.sh failed"
 echo "=== H: the script runs in an empty home with a space in its path ==="
 planted home 'case "$HOME" in *" "*) [ -z "$(ls -A "$HOME")" ] || exit 4 ;; *) exit 5 ;; esac'
 check_eq "H1 exit code" 0 "${rc}"
+has "H1 the script ran" "ran hello.sh" "${log}"
 planted env '[ -z "${TRY_PACK_SECRET:-}" ] || exit 6'
 TRY_PACK_SECRET=1 run_try "${DIR}/alt-env"
 check_eq "H2 the caller's environment is not passed on" 0 "${rc}"
+has "H2 the script ran" "ran hello.sh" "${log}"
 
 echo
 echo "passed=$pass failed=$fail"
