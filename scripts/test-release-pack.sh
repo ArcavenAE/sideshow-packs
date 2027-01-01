@@ -118,6 +118,9 @@ if OUT_DIR="$DIR/r6" VERSION=0.0.1 bash "$SD/build-testpack.sh" > "$DIR/r6.out" 
         && -f "$DIR/r6/file-manifest.csv" && -f "$DIR/r6/exec-manifest.txt" ]]; then
     ok "R6 testpack built"
 else bad "R6 testpack" "$DIR/r6.out"; fi
+if bash "$SD/verify-artifact.sh" "$DIR/r6" > "$DIR/r6v.out" 2>&1; then
+    ok "R6b verify-artifact passes on the testpack"
+else bad "R6b verify-artifact refused the testpack" "$DIR/r6v.out"; fi
 
 echo "=== R9: verify refuses every entry the hash list does not name ==="
 unlisted() { # name, command that adds the entry inside the dir
