@@ -45,13 +45,20 @@ EOF
 ]
 EOF
     cat > shas.json <<'EOF'
-{"v7.11.0":"aaa1111111111111","v7.11.1":"bbb2222222222222","v7.11.2":"ccc3333333333333"}
+{"v7.11.0":"aaa1111111111111111111111111111111111111","v7.11.1":"bbb2222222222222222222222222222222222222","v7.11.2":"ccc3333333333333333333333333333333333333"}
 EOF
     echo '[]' > issues.json
     echo '{}' > obs.json
     # wide validated bracket so the dispatch path is reachable, with
     # explicit verified pins recorded for the three fixture versions
     cat > registry-wide.yaml <<'EOF'
+direct_tree:
+  - version: "7.11.0"
+    upstream_commit: "aaa1111111111111111111111111111111111111"
+  - version: "7.11.1"
+    upstream_commit: "bbb2222222222222222222222222222222222222"
+  - version: "7.11.2"
+    upstream_commit: "ccc3333333333333333333333333333333333333"
 validated:
   - min: 6.3.0
     max: 7.99.0
@@ -65,6 +72,13 @@ verified_pins:
 EOF
     # wide bracket, pins verified for 7.11.1 only
     cat > registry-partial.yaml <<'EOF'
+direct_tree:
+  - version: "7.11.0"
+    upstream_commit: "aaa1111111111111111111111111111111111111"
+  - version: "7.11.1"
+    upstream_commit: "bbb2222222222222222222222222222222222222"
+  - version: "7.11.2"
+    upstream_commit: "ccc3333333333333333333333333333333333333"
 validated:
   - min: 6.3.0
     max: 7.99.0
@@ -125,21 +139,21 @@ check "T1 marker ok"                  t1.out 'Latest marker OK \(bmad-v6\.10\.0\
 echo "=== T2: soaked + stable SHA dispatches the new workflow with expected_sha and asks for no signature ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"7.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 1)"},
- "7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.0":{"sha":"aaa1111111111111111111111111111111111111","first_seen":"$(h 1)"},
+ "7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333333333333333333333333333","first_seen":"$(h 30)"}}
 EOF
 run_intake > t2.out 2>&1
 check "T2 young version soaks"        t2.out '7\.11\.0: soaking \(published 1h/72h'
-check "T2 7.11.1 dispatched"          t2.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.1 sign=false publish=false expected_sha=bbb2222222222222'
-check "T2 7.11.2 dispatched"          t2.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.2 .*expected_sha=ccc3333333333333'
+check "T2 7.11.1 dispatched"          t2.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.1 sign=false publish=false expected_sha=bbb2222222222222222222222222222222222222'
+check "T2 7.11.2 dispatched"          t2.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.2 .*expected_sha=ccc3333333333333333333333333333333333333'
 check_absent "T2 no pins=auto"        t2.out 'pins=auto'
 check "T2 summary"                    t2.out 'done: dispatched=2 dropped=0'
 
 echo "=== T3: outside validated bracket -> revalidation issue, no dispatch ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"}}
 EOF
 run_intake REGISTRY_FILE="$DIR/registry-narrow.yaml" > t3.out 2>&1
 check "T3 bracket refusal"            t3.out '7\.11\.1: soaked \+ sha stable, but outside the validated support bracket'
@@ -166,9 +180,9 @@ for r in u:
 json.dump(u,open('upstream.json','w'))
 PY
 cat > obs.json <<EOF
-{"7.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 90)"},
- "7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.0":{"sha":"aaa1111111111111111111111111111111111111","first_seen":"$(h 90)"},
+ "7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333333333333333333333333333","first_seen":"$(h 30)"}}
 EOF
 run_intake MAX_DISPATCH=1 > t5.out 2>&1
 check "T5 one dispatched"             t5.out 'done: dispatched=1 dropped=2'
@@ -178,7 +192,7 @@ echo "=== T6: stale observation pruned + marker drift fixed ==="
 reset_fixtures
 cat > obs.json <<EOF
 {"6.10.0":{"sha":"stale","first_seen":"$(h 400)"},
- "7.11.0":{"sha":"aaa1111111111111","first_seen":"$(h 90)"}}
+ "7.11.0":{"sha":"aaa1111111111111111111111111111111111111","first_seen":"$(h 90)"}}
 EOF
 run_intake CURRENT_LATEST=bmad-v6.3.0 > t6.out 2>&1
 check "T6 pruned save excludes packaged" t6.out 'would save observations: \{"7\.11\.[012]'
@@ -188,8 +202,8 @@ check "T6 marker drift fixed"         t6.out 'would fix Latest marker: bmad-v6\.
 echo "=== T7: open drift issue quarantines even after a clean re-soak ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333333333333333333333333333","first_seen":"$(h 30)"}}
 EOF
 cat > issues.json <<'EOF'
 [{"number":7,"title":"upstream-intake: bmad v7.11.1 tag SHA changed during soak","body":"quarantine"}]
@@ -213,7 +227,7 @@ check_absent "T8 payload not executed" t8.out '^pwned$'
 echo "=== T9: unresolvable SHA warns and skips instead of dying ==="
 reset_fixtures
 cat > shas.json <<'EOF'
-{"v7.11.0":"aaa1111111111111","v7.11.1":"bbb2222222222222"}
+{"v7.11.0":"aaa1111111111111111111111111111111111111","v7.11.1":"bbb2222222222222222222222222222222222222"}
 EOF
 run_intake > t9.out 2>&1
 check "T9 warn"                       t9.out 'WARN: cannot resolve SHA for v7\.11\.2'
@@ -224,7 +238,7 @@ echo "=== T10: observations load from the ledger issue body ==="
 reset_fixtures
 rm obs.json   # no OBS_FILE seam: force the ledger path
 cat > issues.json <<EOF
-[{"number":12,"title":"upstream-intake: observation ledger (machine state)","body":"Machine-maintained. Do not hand-edit.\n\n\`\`\`json\n{\"7.11.1\":{\"sha\":\"bbb2222222222222\",\"first_seen\":\"$(h 30)\"}}\n\`\`\`\n"}]
+[{"number":12,"title":"upstream-intake: observation ledger (machine state)","body":"Machine-maintained. Do not hand-edit.\n\n\`\`\`json\n{\"7.11.1\":{\"sha\":\"bbb2222222222222222222222222222222222222\",\"first_seen\":\"$(h 30)\"}}\n\`\`\`\n"}]
 EOF
 env DRY_RUN=1 NOW_EPOCH=$NOW \
     UPSTREAM_RELEASES_FILE="$DIR/upstream.json" \
@@ -240,8 +254,8 @@ check "T10 save targets ledger (dry)" t10.out 'DRY-RUN: would save observations'
 echo "=== T11: in bracket without verified pins is skipped, a verified sibling dispatches ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
- "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333333333333333333333333333","first_seen":"$(h 30)"}}
 EOF
 run_intake REGISTRY_FILE="$DIR/registry-partial.yaml" > t11.out 2>&1
 check "T11 verified version dispatches with its pins" t11.out 'would dispatch release-pack\.yml: pack=bmad version=7\.11\.1 .*sign=false publish=false'
@@ -252,7 +266,7 @@ check "T11 summary counts one dispatch" t11.out 'done: dispatched=1 dropped=0'
 echo "=== T12: a malformed pins entry is treated as unverified, never dispatched ==="
 reset_fixtures
 cat > obs.json <<EOF
-{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"}}
+{"7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"}}
 EOF
 run_intake REGISTRY_FILE="$DIR/registry-badpins.yaml" > t12.out 2>&1
 check "T12 skipped as unverified"     t12.out '7\.11\.1: soaked \+ sha stable, in bracket, but the register records no verified pins'
@@ -485,7 +499,7 @@ bad_min "T26 no validated range" $'release_line: prerelease\nvalidated: []' PACK
 six_fixtures() {
     reset_fixtures
     sed -i.bak 's/v7\.11\./v6.11./g' upstream.json shas.json
-    printf '{"6.11.1":{"sha":"bbb2222222222222","first_seen":"%s"}}' "$(h 30)" > obs.json
+    printf '{"6.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"%s"}}' "$(h 30)" > obs.json
     printf 'validated:\n  - min: 6.3.0\n    max: %s\nverified_pins:\n  - version: "6.11.1"\n    pins: "cis=v0.3.2"\n' "$1" > registry-six.yaml
 }
 
@@ -504,5 +518,59 @@ grep -qx 'exit=0' t28.out && grep -q '^issue create .*6\.11\.1 is outside' gh-ca
 verdict "T28 no 6.x build promised" $? gh-calls
 
 echo
+echo "=== T29: a version starts a build only from a commit the register pins ==="
+reset_fixtures
+cat > obs.json <<EOF
+{"7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333333333333333333333333333","first_seen":"$(h 30)"}}
+EOF
+cat > registry-nopin.yaml <<'EOF'
+validated:
+  - min: 6.3.0
+    max: 7.99.0
+verified_pins:
+  - version: "7.11.1"
+    pins: "cis=v0.3.2"
+  - version: "7.11.2"
+    pins: "cis=v0.3.2"
+direct_tree:
+  - version: "7.11.2"
+    upstream_commit: "0000000000000000000000000000000000000000"
+EOF
+run_intake REGISTRY_FILE="$DIR/registry-nopin.yaml" > t29.out 2>&1
+check_absent "T29 no pin, no build"          t29.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.1'
+check "T29 says the pin is missing"          t29.out '7\.11\.1: .*no pinned commit'
+check_absent "T29 another commit, no build"  t29.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.2'
+check "T29 says the commit differs"          t29.out '7\.11\.2: .*the pinned commit is'
+
+echo
+echo "=== T30: the register names one full commit for a version ==="
+reset_fixtures
+cat > obs.json <<EOF
+{"7.11.1":{"sha":"bbb2222222222222222222222222222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333333333333333333333333333","first_seen":"$(h 30)"}}
+EOF
+cat > registry-badpin.yaml <<'EOF'
+validated:
+  - min: 6.3.0
+    max: 7.99.0
+verified_pins:
+  - version: "7.11.1"
+    pins: "cis=v0.3.2"
+  - version: "7.11.2"
+    pins: "cis=v0.3.2"
+direct_tree:
+  - version: "7.11.1"
+    upstream_commit: "bbb2222222222222222222222222222222222222"
+  - version: "7.11.1"
+    upstream_commit: "bbb2222222222222222222222222222222222222"
+  - version: "7.11.2"
+    upstream_commit: "ccc3333"
+EOF
+run_intake REGISTRY_FILE="$DIR/registry-badpin.yaml" > t30.out 2>&1
+check_absent "T30 nothing dispatched"        t30.out 'dispatch release-pack'
+check "T30 says two lines"                   t30.out '7\.11\.1: .*more than one'
+check "T30 says the commit is short"         t30.out '7\.11\.2: .*not a full commit'
+
 echo "=== RESULT: $PASS passed, $FAIL failed ==="
 exit $((FAIL > 0))

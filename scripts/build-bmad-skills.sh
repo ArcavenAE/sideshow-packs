@@ -42,6 +42,9 @@ for tool in git jq yq python3; do
     command -v "${tool}" >/dev/null || die "${tool} required"
 done
 
+lines="$(VERSION="${VERSION}" yq '[.direct_tree[] | select(.version == strenv(VERSION))] | length' "${REGISTER}")"
+[[ "${lines}" -le 1 ]] || die "the register has more than one direct_tree line for ${VERSION}"
+
 PACK_SUPPORT_REGISTER="${REGISTER}" bash "${SCRIPT_DIR}/check-support.sh" bmad "${VERSION}" direct-tree
 
 entry() { # yq expression relative to this version's direct_tree entry
@@ -56,6 +59,13 @@ CONTENT_ROOT="$(entry '.content_root')"
     || die "the register entry for ${VERSION} has no external list (write external: [] for none)"
 MODULES="$(entry '.modules[]')"
 [[ -n "${BMAD_COMMIT}" ]] || die "the register has no upstream_commit for ${VERSION}"
+# Every commit is read as a full one before anything is cloned.
+commits="${BMAD_COMMIT}
+$(entry '.external[] | .upstream_commit // "none"')"
+while read -r commit; do
+    [[ -z "${commit}" || "${commit}" =~ ^[0-9a-f]{40}$ ]] \
+        || die "the register's commit for ${VERSION} is not a full commit: ${commit}"
+done <<<"${commits}"
 
 WORK="$(mktemp -d -t bmad-skills-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT

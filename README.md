@@ -34,7 +34,9 @@ brackets (with evidence), the pipeline assumptions that define
 "supported," and the known upstream wrinkles (version-bracketed, with
 the adaptation each one required). `scripts/check-support.sh` gates
 every build on it: versions outside all validated brackets refuse to
-build unless `ALLOW_UNSUPPORTED=1` is set locally, and the refusal message points at
+build unless `ALLOW_UNSUPPORTED=1` is set locally (this does not apply to
+vsdd-factory, whose build needs a validated bracket with a pinned commit), and
+the refusal message points at
 [`registry/pack-support-revalidation-runbook.md`](registry/pack-support-revalidation-runbook.md)
 — executable instructions for an LLM or human to re-validate a new
 version and extend the bracket with evidence. The register tracks
@@ -95,6 +97,14 @@ by the intake job; a tag push starts nothing. It builds, checks, tests, signs
 and publishes in separate jobs, each with only the permissions it needs. For
 now it signs only the small `testpack`, from a run started by hand, and
 publishes no pack.
+
+The check job runs `scripts/check-pack.sh`: it puts the pack together again from
+the commits the register pins, requires the build's archive to hold exactly the
+same paths, modes and contents in one archive with nothing after its last entry,
+and writes the release files itself. A version
+with no pinned commit is not built. The `testpack` is the exception: it has no
+upstream, is put together from this repository's own files and needs no pin. The
+wardrobe pack has no register yet, so it does not pass this job.
 
 ## Related orchestrator issues
 

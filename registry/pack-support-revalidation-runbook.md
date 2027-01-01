@@ -58,8 +58,11 @@ Check each `pipeline_assumptions` entry explicitly:
 
 The workflow builds only what the register at the run's own commit already
 supports, and has no `pins` or `allow_unsupported` input. So test-build a new
-version locally first, from your branch: add its `direct_tree` entry (bmad 7),
-or set `ALLOW_UNSUPPORTED=1` (packs with validated brackets). Check that build
+version locally first, from your branch: add its `direct_tree` entry (bmad 7) or
+its validated bracket with `upstream_commit` (vsdd-factory), each of which the
+build requires,
+or set `ALLOW_UNSUPPORTED=1` (packs with validated brackets, vsdd-factory
+excepted). Check that build
 (step 3) and record it (step 4). After the register change merges, start the
 pipeline from `main` with signing and publishing off:
 
@@ -122,7 +125,8 @@ act after content review; `release-pack.yml` refuses every pack for now. Never p
 
 ## If the user wants best-effort WITHOUT revalidation
 
-Set `ALLOW_UNSUPPORTED=1` for a local build. The build proceeds; the register is not extended; the artifact's
+Set `ALLOW_UNSUPPORTED=1` for a local build (vsdd-factory excepted: its build
+needs a validated bracket with a pinned commit). The build proceeds; the register is not extended; the artifact's
 provenance will not claim validated support. State plainly in any
 handoff that the artifact is best-effort against an unvalidated
 upstream version, and list which assumptions were NOT verified.
