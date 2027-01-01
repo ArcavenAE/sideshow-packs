@@ -37,7 +37,7 @@ case "${PACK}" in
         # the build runs the fetched scripts/pack.sh, so one full pinned commit
         # is required before anything is fetched
         # yq reads * in a compared string as a wildcard
-        [[ "${VERSION}" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || die "not a version: ${VERSION}"
+        [[ "${VERSION}" =~ ^[0-9A-Za-z][0-9A-Za-z.-]*$ ]] || die "not a version: ${VERSION}"
         register="${WARDROBE_REGISTER:-${SD}/../registry/wardrobe-pack-support.yaml}"
         entry='[.validated[] | select(.min == strenv(VERSION) and .max == strenv(VERSION))]'
         count="$(VERSION="${VERSION}" yq "${entry} | length" "${register}")" \

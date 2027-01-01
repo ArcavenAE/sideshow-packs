@@ -2,7 +2,7 @@
 # build-wardrobe.sh: build the wardrobe release artifact (SP1, design
 # docs/design/2026-11-19-i626-vendor-packs-as-marvel-teams.md, section 4.6).
 #
-# wardrobe is ours: acquisition is a git clone at the tag wardrobe-v<version>,
+# wardrobe is ours: acquisition is a fetch of the tag wardrobe-v<version>,
 # then wardrobe's own scripts/pack.sh lays out the release folder
 # (company.toml with the version, roles/, contents/, scripts/, pack.yaml).
 # This script adds the sideshow-packs parts, as build-vsdd-factory.sh does:
@@ -22,7 +22,7 @@
 #                     non-default value is recorded as src_override in
 #                     install.meta and the artifact must not publish.
 #   EXPECTED_UPSTREAM_SHA (default: empty) when set, the build fails unless
-#                     the cloned tag's commit equals it.
+#                     the fetched tag's commit equals it.
 #   OUT_DIR           (default: ./artifacts)
 #   COSIGN            (default: 0)
 
