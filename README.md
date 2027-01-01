@@ -100,7 +100,8 @@ publishes no pack.
 
 The check job runs `scripts/check-pack.sh`: it puts the pack together again from
 the commits the register pins, requires the build's archive to hold exactly the
-same paths, modes and contents, and writes the release files itself. A version
+same paths, modes and contents in one archive with nothing after its last entry,
+and writes the release files itself. A version
 with no pinned commit is not built. The `testpack` is the exception: it has no
 upstream, is put together from this repository's own files and needs no pin. The
 wardrobe pack has no register yet, so it does not pass this job.

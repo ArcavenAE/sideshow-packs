@@ -403,9 +403,18 @@ for ver in ${MISSING}; do
         continue
     fi
 
+    lines="$(VER="${ver}" yq '[.direct_tree[] | select(.version == strenv(VER))] | length' "${REGISTRY_FILE}")"
+    if [[ "${lines}" -gt 1 ]]; then
+        log "${ver}: soaked + sha stable, but the register has more than one direct_tree line for it; skipping, nothing dispatched"
+        continue
+    fi
     pinned="$(VER="${ver}" yq -r '.direct_tree[] | select(.version == strenv(VER)) | .upstream_commit // ""' "${REGISTRY_FILE}")"
     if [[ -z "${pinned}" ]]; then
         log "${ver}: soaked + sha stable, but the register has no pinned commit (direct_tree in registry/${PACK}-pack-support.yaml); skipping, nothing dispatched"
+        continue
+    fi
+    if [[ ! "${pinned}" =~ ^[0-9a-f]{40}$ ]]; then
+        log "${ver}: soaked + sha stable, but the register's commit is not a full commit (${pinned}); skipping, nothing dispatched"
         continue
     fi
     if [[ "${pinned}" != "${sha_now}" ]]; then

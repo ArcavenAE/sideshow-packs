@@ -5,8 +5,9 @@
 # The pack is put together a second time, here, by this repository's own scripts
 # from the commits the register pins (the testpack has no upstream, so it is put
 # together from this repository's own files). The build's archive must hold
-# exactly the same paths, types, modes and contents. <out-dir> gets the files
-# made here; nothing the build wrote is copied.
+# exactly the same paths, types, modes and contents, as one archive with nothing
+# after its last entry. <out-dir> gets the files made here; nothing the build
+# wrote is copied.
 #
 # Environment: PACK, VERSION, EXPECTED_SHA (may be empty). The source and
 # register overrides of the build scripts are for the tests.
@@ -43,6 +44,10 @@ fi
 NAME="${PACK}-${VERSION}"
 ARCHIVE="${NAME}-arcaven.tar.gz"
 [[ -f "${BUILD_DIR}/${ARCHIVE}" && ! -L "${BUILD_DIR}/${ARCHIVE}" ]] || die "missing from the build: ${ARCHIVE}"
+
+# One archive with nothing after its last entry, within the size limits.
+bash "${SD}/unpack-pack.sh" "${BUILD_DIR}/${ARCHIVE}" "${WORK}/built" \
+    || die "cannot read the archive: ${ARCHIVE}"
 
 python3 -I - "${OWN}/${ARCHIVE}" "${BUILD_DIR}/${ARCHIVE}" "${NAME}" <<'PY'
 import hashlib
@@ -85,6 +90,8 @@ except (tarfile.TarError, OSError, EOFError, zlib.error) as error:
 problems = []
 for name in sorted(want.keys() | have.keys()):
     shown = name[len(top) + 1:] if name.startswith(top + "/") else name
+    if not shown.isprintable():
+        shown = repr(shown)
     if name not in have:
         problems.append("missing: " + shown)
     elif name not in want:

@@ -63,9 +63,18 @@ PACK_SUPPORT_REGISTER="${REGISTER}" bash "${SCRIPT_DIR}/check-support.sh" vsdd-f
 # aae-orc-jw8k8). upstream_commit is meaningful only on single-rung brackets
 # (min==max); upstream force-moves release tags by design. A commit passed in
 # by the caller has to be the same one.
-PINNED_SHA="$(yq ".validated[] | select(.min == \"${VSDD_VERSION}\" and .max == \"${VSDD_VERSION}\") | .upstream_commit // \"\"" "${REGISTER}" | head -1)"
+BRACKET=".validated[] | select(.min == \"${VSDD_VERSION}\" and .max == \"${VSDD_VERSION}\")"
+if [[ "$(yq "[${BRACKET}] | length" "${REGISTER}")" -gt 1 ]]; then
+    echo "[build-vsdd] FATAL: more than one bracket for ${VSDD_VERSION} in the register"
+    exit 1
+fi
+PINNED_SHA="$(yq "${BRACKET} | .upstream_commit // \"\"" "${REGISTER}")"
 if [[ -z "${PINNED_SHA}" ]]; then
     echo "[build-vsdd] FATAL: no pinned commit for ${VSDD_VERSION} in the register (upstream_commit)"
+    exit 1
+fi
+if [[ ! "${PINNED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "[build-vsdd] FATAL: the pinned commit for ${VSDD_VERSION} is not a full commit: ${PINNED_SHA}"
     exit 1
 fi
 if [[ -n "${EXPECTED_UPSTREAM_SHA}" && "${EXPECTED_UPSTREAM_SHA}" != "${PINNED_SHA}" ]]; then
