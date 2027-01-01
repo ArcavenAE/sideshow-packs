@@ -11,6 +11,7 @@ on:
       - '.github/workflows/release-pack.yml'
       - '.github/workflows/intake-tests.yml'
       - 'registry/bmad-pack-support.yaml'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
