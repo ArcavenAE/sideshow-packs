@@ -34,6 +34,7 @@
 #                  unless the cloned tag's commit equals it (set by
 #                  upstream-intake from its soak observation).
 #   OUT_DIR        (default: ./artifacts)
+#   VSDD_REGISTER  (default: registry/vsdd-factory-pack-support.yaml)
 #   COSIGN         (default: 0)
 
 set -euo pipefail
@@ -52,26 +53,26 @@ command -v jq >/dev/null || { echo "error: jq required"; exit 1; }
 command -v yq >/dev/null || { echo "error: yq required"; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REGISTER="${SCRIPT_DIR}/../registry/vsdd-factory-pack-support.yaml"
+REGISTER="${VSDD_REGISTER:-${SCRIPT_DIR}/../registry/vsdd-factory-pack-support.yaml}"
 
 # Packaging-support pre-flight (same gate as bmad).
-bash "${SCRIPT_DIR}/check-support.sh" vsdd-factory "${VSDD_VERSION}"
+PACK_SUPPORT_REGISTER="${REGISTER}" bash "${SCRIPT_DIR}/check-support.sh" vsdd-factory "${VSDD_VERSION}"
 
-# Provenance pin default (aae-orc-d3nq.11): when no SHA arrives via env
-# or workflow input, fall back to the register's validated bracket.
-# upstream_commit is meaningful only on single-rung brackets (min==max);
-# upstream force-moves release tags by design, so a signed build with
-# no pin would notarize whatever the tag points at today.
-if [[ -z "${EXPECTED_UPSTREAM_SHA}" ]]; then
-    EXPECTED_UPSTREAM_SHA="$(yq ".validated[] | select(.min == \"${VSDD_VERSION}\" and .max == \"${VSDD_VERSION}\") | .upstream_commit // \"\"" "${REGISTER}" 2>/dev/null | head -1)"
-    if [[ -n "${EXPECTED_UPSTREAM_SHA}" ]]; then
-        echo "[build-vsdd] SHA pin from register: ${EXPECTED_UPSTREAM_SHA}"
-    fi
-fi
-if [[ "${COSIGN}" == "1" && -z "${EXPECTED_UPSTREAM_SHA}" ]]; then
-    echo "[build-vsdd] FATAL: signing build with no upstream SHA pin (env, workflow input, or register upstream_commit)"
+# Every build starts from a commit the register pins (aae-orc-d3nq.11,
+# aae-orc-jw8k8). upstream_commit is meaningful only on single-rung brackets
+# (min==max); upstream force-moves release tags by design. A commit passed in
+# by the caller has to be the same one.
+PINNED_SHA="$(yq ".validated[] | select(.min == \"${VSDD_VERSION}\" and .max == \"${VSDD_VERSION}\") | .upstream_commit // \"\"" "${REGISTER}" | head -1)"
+if [[ -z "${PINNED_SHA}" ]]; then
+    echo "[build-vsdd] FATAL: no pinned commit for ${VSDD_VERSION} in the register (upstream_commit)"
     exit 1
 fi
+if [[ -n "${EXPECTED_UPSTREAM_SHA}" && "${EXPECTED_UPSTREAM_SHA}" != "${PINNED_SHA}" ]]; then
+    echo "[build-vsdd] FATAL: upstream provenance mismatch: expected ${EXPECTED_UPSTREAM_SHA}, the register pins ${PINNED_SHA}"
+    exit 1
+fi
+EXPECTED_UPSTREAM_SHA="${PINNED_SHA}"
+echo "[build-vsdd] SHA pin from register: ${PINNED_SHA}"
 
 WORK="$(mktemp -d -t vsdd-pack-XXXXXX)"
 trap 'rm -rf "$WORK"' EXIT

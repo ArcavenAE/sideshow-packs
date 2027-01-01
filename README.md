@@ -96,6 +96,12 @@ and publishes in separate jobs, each with only the permissions it needs. For
 now it signs only the small `testpack`, from a run started by hand, and
 publishes no pack.
 
+The check job runs `scripts/check-pack.sh`: it puts the pack together again from
+the commits the register pins, requires the build's archive to hold exactly the
+same paths, modes and contents, and writes the release files itself. A version
+with no pinned commit is not built. The wardrobe pack has no register yet, so it
+does not pass this job.
+
 ## Related orchestrator issues
 
 - `aae-orc-ibil` — this pipeline (the one you're reading).

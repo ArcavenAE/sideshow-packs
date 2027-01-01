@@ -234,6 +234,30 @@ out="${DIR}/ck-other"
 run_check bmad 7.3.0 "${DIR}/other" "$out"
 refused "F8 a wrong upstream commit" "content differs: $S/scripts/run.py"
 
+echo "=== G: nothing the build wrote beside the archive is passed on ==="
+mkdir -p "${DIR}/side"; cp "${DIR}/good-bmad/"* "${DIR}/side/"
+jq '.upstream.commit_sha = "planted"' "${DIR}/good-bmad/install.meta.json" > "${DIR}/side/install.meta.json"
+echo 'planted: true' >> "${DIR}/side/install.meta.yaml"
+echo '0000,1,planted' >> "${DIR}/side/file-manifest.csv"
+echo 'planted' >> "${DIR}/side/exec-manifest.txt"
+run_check bmad 7.3.0 "${DIR}/side" "${DIR}/ck-side"
+check_eq "G1 exit code" 0 "${rc}"
+check_eq "G2 no planted text in what is passed on" "" "$(grep -l planted "${DIR}/ck-side/"*.json "${DIR}/ck-side/"*.yaml "${DIR}/ck-side/"*.csv "${DIR}/ck-side/"*.txt 2>/dev/null)"
+check_eq "G3 the meta is there" yes "$([[ -s "${DIR}/ck-side/install.meta.json" ]] && echo yes || echo no)"
+
+echo "=== H: a commit other than the expected one, and a file beside the pack folder ==="
+out="${DIR}/ck-sha"
+log="$(EXPECTED_SHA=0000000000000000000000000000000000000000 PACK=bmad VERSION=7.3.0 BMAD_SRC="$B" TEA_SRC="$T" \
+    BMAD_REGISTER="${DIR}/bmad.yaml" bash "${CHECK}" "${DIR}/good-bmad" "$out" 2>&1)"
+rc=$?
+refused "H1 another commit than expected" "expected 0000000000000000000000000000000000000000"
+mkdir -p "${DIR}/alt-beside" "${DIR}/tree-beside"; cp "${DIR}/good-bmad/"* "${DIR}/alt-beside/"
+tar -C "${DIR}/tree-beside" -xpzf "${DIR}/good-bmad/bmad-7.3.0-arcaven.tar.gz"
+echo x > "${DIR}/tree-beside/outside.txt"
+tar -C "${DIR}/tree-beside" -czf "${DIR}/alt-beside/bmad-7.3.0-arcaven.tar.gz" bmad-7.3.0 outside.txt
+out="${DIR}/ck-beside"; run_check bmad 7.3.0 "${DIR}/alt-beside" "$out"
+refused "H2 a file outside the pack folder" "not expected: outside.txt"
+
 echo "=== N: what has no pinned source is not accepted ==="
 yq 'del(.direct_tree[0].upstream_commit)' "${DIR}/bmad.yaml" > "${DIR}/nopin.yaml"
 out="${DIR}/ck-nopin"; BMAD_REG="${DIR}/nopin.yaml" run_check bmad 7.3.0 "${DIR}/good-bmad" "$out"

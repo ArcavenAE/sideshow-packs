@@ -19,8 +19,9 @@
 # pointing at the llm_runbook; once the bracket is extended, the next
 # run dispatches them.
 #
-# Dispatches carry expected_sha. For bmad, release-pack.yml's check job
-# compares it with the commit the build itself reports.
+# A bmad version is dispatched only when the register's direct_tree line pins
+# the commit its tag resolves to. Dispatches carry that commit as
+# expected_sha, and release-pack.yml's check job compares it with the pin.
 #
 # State: a machine-maintained ledger issue on this repo (title in
 # LEDGER_TITLE below) whose body carries a fenced JSON block:
@@ -399,6 +400,16 @@ for ver in ${MISSING}; do
 
     if ! verified_pins_for "${ver}" >/dev/null; then
         log "${ver}: soaked + sha stable, in bracket, but the register records no verified pins (verified_pins in registry/${PACK}-pack-support.yaml); skipping, nothing dispatched"
+        continue
+    fi
+
+    pinned="$(VER="${ver}" yq -r '.direct_tree[] | select(.version == strenv(VER)) | .upstream_commit // ""' "${REGISTRY_FILE}")"
+    if [[ -z "${pinned}" ]]; then
+        log "${ver}: soaked + sha stable, but the register has no pinned commit (direct_tree in registry/${PACK}-pack-support.yaml); skipping, nothing dispatched"
+        continue
+    fi
+    if [[ "${pinned}" != "${sha_now}" ]]; then
+        log "${ver}: the tag is ${sha_now:0:12} and the pinned commit is ${pinned:0:12}; skipping, nothing dispatched"
         continue
     fi
 
