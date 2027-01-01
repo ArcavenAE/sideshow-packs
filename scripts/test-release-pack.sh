@@ -9,7 +9,7 @@
 set -uo pipefail
 
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIR="$(mktemp -d -t release-pack-XXXXXX)"
+DIR="$(mktemp -d -t release-pack-XXXXXX)" || exit 1
 trap 'rm -rf "$DIR"' EXIT
 
 PASS=0

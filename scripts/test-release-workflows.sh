@@ -9,7 +9,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIR="$(mktemp -d -t release-wf-XXXXXX)"
+DIR="$(mktemp -d -t release-wf-XXXXXX)" || exit 1
 trap 'rm -rf "$DIR"' EXIT
 
 # The check, test, sign and publish jobs, written out. They decide what gets

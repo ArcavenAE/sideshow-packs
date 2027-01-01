@@ -13,7 +13,7 @@ ROOT="$(cd "${SD}/.." && pwd)"
 BUILD="${SD}/build-bmad-skills.sh"
 CHECK="${SD}/check-support.sh"
 REAL_REG="${ROOT}/registry/bmad-pack-support.yaml"
-DIR="$(mktemp -d -t build-bmad-skills-test-XXXXXX)"
+DIR="$(mktemp -d -t build-bmad-skills-test-XXXXXX)" || exit 1
 trap 'rm -rf "$DIR"' EXIT
 DIR="$(cd "${DIR}" && pwd -P)"
 
