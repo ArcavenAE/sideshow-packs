@@ -62,6 +62,10 @@ refused() { # name needle
     check_eq "$1: exit code" 1 "${rc}"
     has "$1: message" "$2" "${log}"
 }
+refused_line() { # name, a whole line of the output
+    check_eq "$1: exit code" 1 "${rc}"
+    if grep -qxF -- "$2" <<<"${log}"; then ok; else bad "$1: no line '$2'" "${log}"; fi
+}
 
 echo "=== A: an unaltered pack passes ==="
 run_try "${DIR}/good"
@@ -142,11 +146,11 @@ refused "W4 a moved file" "wrote into the store: pack.yaml"
 planted failing 'exit 3'
 refused "W5 a script that fails" "hello.sh failed"
 planted rootmode 'chmod 700 .'
-refused "W6 the pack folder's mode" "wrote into the store: ."
+refused_line "W6 the pack folder's mode" "[try-pack] wrote into the store: ."
 planted beside 'echo x > ../planted'
 refused "W7 a file beside the pack folder" "wrote into the store: ../planted"
 planted storemode 'chmod 700 ..'
-refused "W8 the store's mode" "wrote into the store: .."
+refused_line "W8 the store's mode" "[try-pack] wrote into the store: .."
 planted tabname 'echo x > "$(printf "\\tplanted")"'
 refused "W9 a name that starts with a tab" "wrote into the store: '\\tplanted'"
 # two folders whose names hold a line feed, renamed by swapping what follows it
