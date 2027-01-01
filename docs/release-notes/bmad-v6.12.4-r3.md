@@ -58,6 +58,7 @@ The step is a no-op once upstream ships prefixed names, and is removed then.
   S="${SIDESHOW_HOME:-$HOME/.local/share/sideshow}"
   OLD="$S/stale/bmad-6.12.4-$(date -u +%Y%m%dT%H%M%SZ)"
   { test -f "$R3/bmad-6.12.4-r3-arcaven.tar.gz" || test -f "$R3/pack.yaml"; } &&
+    test ! -e "$OLD" &&
     chmod u+w "$S/packs/bmad/6.12.4" &&
     mkdir -p "$S/stale" &&
     mv "$S/packs/bmad/6.12.4" "$OLD" &&
@@ -75,9 +76,17 @@ The step is a no-op once upstream ships prefixed names, and is removed then.
   the saved folder back, in the same shell:
 
   ```sh
-  chmod u+w "$S/packs/bmad/6.12.4" 2>/dev/null && mv "$S/packs/bmad/6.12.4" "$OLD-partial"
-  mv "$OLD" "$S/packs/bmad/6.12.4"
+  NEW="$S/packs/bmad/6.12.4"
+  test -d "$OLD" &&
+    { test ! -e "$NEW" ||
+      { test ! -e "$OLD-partial" && chmod u+w "$NEW" && mv "$NEW" "$OLD-partial"; }; } &&
+    test ! -e "$NEW" &&
+    mv "$OLD" "$NEW"
   ```
+
+  If the step that failed was `sideshow commands sync`, this brings back the
+  store version, not the skills already copied. Run `sideshow commands sync`
+  once a whole version is back in place.
 - **A `_bmad-custom/` override keyed by an old wds skill name** needs renaming
   to the new name.
 - **Commands already synced by wds** (`~/.claude/commands/saga.md` and the
@@ -86,8 +95,10 @@ The step is a no-op once upstream ships prefixed names, and is removed then.
 
 ## Verify
 
+The last command should print 0. `grep` exits 1 when it counts 0.
+
 ```sh
 gh attestation verify bmad-6.12.4-r3-arcaven.tar.gz --repo ArcavenAE/sideshow-packs
 D="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
-names="$(ls "$D")" && printf '%s\n' "$names" | grep -cE '^(wds-|memory$|sync$)'   # expect 0
+names="$(ls "$D")" && printf '%s\n' "$names" | grep -cE '^(wds-|memory$|sync$)'
 ```
