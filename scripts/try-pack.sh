@@ -3,9 +3,11 @@
 # is unpacked into a store under a folder with a space in its name and refused
 # when:
 #   - two names in it differ only by case or Unicode form
-#   - it holds anything outside the pack's folder
+#   - anything is left beside the pack's folder after unpacking
 #   - a file holds a path from this repository's build jobs (other projects'
-#     build paths, as in their compiled binaries, are not looked for)
+#     build paths, as in their compiled binaries, are not looked for). A match
+#     is on the leading bytes: it ends where the next byte is not an ASCII
+#     letter, digit, dot, underscore or hyphen
 #   - its executable files are not the ones exec-manifest.txt lists
 #   - the pack's script fails, or leaves the store changed
 # The store is compared before the script starts and after it returns: every
@@ -169,12 +171,19 @@ if [[ -z "${script}" ]]; then
     exit 0
 fi
 
+# sha256 <file>: its digest on stdout
+sha256() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" </dev/null; }
+
 snapshot "${WORK}/before" || die "cannot read the store before ${script} runs"
+# the first snapshot is checked before the comparison
+first="$(sha256 "${WORK}/before")" || die "cannot hash the first snapshot of the store"
 status=0
 (cd "${EMPTY}" && env -i HOME="${EMPTY}" PATH=/usr/bin:/bin "${ROOT}/${script}" </dev/null) || status=$?
 echo "[try-pack] ran ${script}"
 snapshot "${WORK}/after" || die "cannot read the store after ${script}"
 
+again="$(sha256 "${WORK}/before")" || die "cannot hash the first snapshot of the store"
+[[ "${again}" == "${first}" ]] || die "the first snapshot of the store was changed while ${script} ran"
 differs=0
 compare || differs=$?
 case "${differs}" in

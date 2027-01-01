@@ -126,7 +126,7 @@ refused "C2 two folders" "differ only by case"
 appended form "add('${NAME}/caf\\u00e9'); add('${NAME}/cafe\\u0301')"
 refused "C3 two Unicode forms" "differ only by case or Unicode form"
 
-echo "=== O: everything in the archive is under the pack's folder ==="
+echo "=== O: nothing is left beside the pack's folder ==="
 appended stray "add('stray')"
 refused "O1 a file beside the pack folder" "entry outside ${NAME}: stray"
 
@@ -145,11 +145,11 @@ planted moved 'mv pack.yaml gone'
 refused "W4 a moved file" "wrote into the store: pack.yaml"
 planted failing 'exit 3'
 refused "W5 a script that fails" "hello.sh failed"
-planted rootmode 'chmod 700 .'
+planted rootmode 'chmod 711 .'
 refused_line "W6 the pack folder's mode" "[try-pack] wrote into the store: ."
 planted beside 'echo x > ../planted'
 refused "W7 a file beside the pack folder" "wrote into the store: ../planted"
-planted storemode 'chmod 700 ..'
+planted storemode 'chmod 711 ..'
 refused_line "W8 the store's mode" "[try-pack] wrote into the store: .."
 planted tabname 'echo x > "$(printf "\\tplanted")"'
 refused "W9 a name that starts with a tab" "wrote into the store: '\\tplanted'"
@@ -162,6 +162,17 @@ mv "$(printf 'r\ns')" "$(printf 'r\nq')"
 SH
 altered linefeed "mkdir \"\$(printf 'p\\nq')\" \"\$(printf 'r\\ns')\" && cp '${DIR}/swap.sh' hello.sh && chmod 755 hello.sh"
 refused "W10 names that hold a line feed" "wrote into the store: 'p\\nq'"
+
+# a script that changes a mode, then edits the first snapshot to match
+cat > "${DIR}/edit.sh" <<'SH'
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+chmod 600 pack.yaml
+first=../../../../../../before
+sed 's/\(pack\.yaml": \[\)[0-9]*/\133152/' "$first" > "$first.new" && cat "$first.new" > "$first"
+SH
+altered snapshot "cp '${DIR}/edit.sh' hello.sh && chmod 755 hello.sh"
+refused "W11 the first snapshot is checked before the comparison" "the first snapshot of the store was changed"
 
 echo "=== F: a check that cannot finish refuses the pack ==="
 # sort, when handed a file, fails
