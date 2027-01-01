@@ -177,6 +177,8 @@ jobs:
       - name: Verify the artifact
         env:
           CHECKED_DIR: ${{ runner.temp }}/checked
+          EXPECT_PACK: ${{ inputs.pack }}
+          EXPECT_VERSION: ${{ inputs.version }}
         run: bash scripts/verify-artifact.sh "${CHECKED_DIR}"
 
       - name: Upload the checked files
