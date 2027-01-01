@@ -88,6 +88,8 @@ check:
     - name: Verify the artifact
       env:
         CHECKED_DIR: ${{ runner.temp }}/checked
+        EXPECT_PACK: ${{ inputs.pack }}
+        EXPECT_VERSION: ${{ inputs.version }}
       run: bash scripts/verify-artifact.sh "${CHECKED_DIR}"
     - name: Upload the checked files
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
