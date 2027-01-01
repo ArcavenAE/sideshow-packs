@@ -8,7 +8,8 @@
 # packer in the wardrobe repository, only at the pinned commit. The build's archive must hold
 # exactly the same paths, types, modes and contents, as one archive with nothing
 # after its last entry. <out-dir> gets the files made here; nothing the build
-# wrote is copied.
+# wrote is copied. In its install.meta, signing.status is set to
+# "see-signature-bundle", which holds before and after signing.
 #
 # Environment: PACK, VERSION, EXPECTED_SHA (may be empty). The source and
 # register overrides of the build scripts are for the tests.
@@ -131,4 +132,6 @@ mkdir -p "${OUT}"
 for f in "${ARCHIVE}" file-manifest.csv exec-manifest.txt install.meta.json install.meta.yaml; do
     cp "${OWN}/${f}" "${OUT}/"
 done
+jq '.signing.status = "see-signature-bundle"' "${OWN}/install.meta.json" > "${OUT}/install.meta.json"
+yq -p json -o yaml '.' "${OUT}/install.meta.json" > "${OUT}/install.meta.yaml"
 echo "[check-pack] ${NAME}: the build matches the pinned sources"

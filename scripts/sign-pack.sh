@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # sign-pack.sh <dir>: sign the checked files of one pack.
 #
-# Only the test pack, from a run started by hand, is signed for now. The hashes
-# are compared again here, before anything is signed.
+# Only the test pack and vsdd-factory 1.0.0-rc.25, from a run started by hand,
+# are signed for now. The hashes are compared again here, before anything is
+# signed. vsdd-factory must also hold the same content as the published archive.
 #
-# Environment: PACK, EVENT, ACTOR, PACK_HASHES, COSIGN (default: cosign).
+# Environment: PACK, VERSION, EVENT, ACTOR, PACK_HASHES, COSIGN (default:
+# cosign). For vsdd-factory: PUBLISHED (a file), PUBLISHED_SHA256.
 set -euo pipefail
 
 die() { echo "[sign-pack] $*" >&2; exit 1; }
@@ -12,7 +14,8 @@ die() { echo "[sign-pack] $*" >&2; exit 1; }
 DIR="${1:?usage: sign-pack.sh <dir>}"
 COSIGN="${COSIGN:-cosign}"
 
-[[ "${PACK:-}" == "testpack" ]] || die "only testpack is signed for now (asked for: ${PACK:-none})"
+[[ "${PACK:-}" == "testpack" || ( "${PACK:-}" == "vsdd-factory" && "${VERSION:-}" == "1.0.0-rc.25" ) ]] \
+    || die "only testpack and vsdd-factory 1.0.0-rc.25 are signed for now (asked for: ${PACK:-none} ${VERSION:-})"
 # A run the intake starts is a workflow_dispatch too; its actor gives it away.
 [[ "${EVENT:-}" == "workflow_dispatch" && -n "${ACTOR:-}" && "${ACTOR}" != "github-actions[bot]" ]] \
     || die "signing needs a run started by hand"
@@ -21,7 +24,15 @@ bash "$(dirname "${BASH_SOURCE[0]}")/release-hashes.sh" verify "${DIR}"
 
 archives=("${DIR}"/*-arcaven.tar.gz)
 ARCHIVE="${archives[0]}"
-[[ "$(basename "${ARCHIVE}")" == testpack-* ]] || die "not a testpack archive: $(basename "${ARCHIVE}")"
+[[ "$(basename "${ARCHIVE}")" == "${PACK}-${VERSION:-}-arcaven.tar.gz" ]] \
+    || die "not the ${PACK} ${VERSION:-} archive: $(basename "${ARCHIVE}")"
+
+if [[ "${PACK}" == "vsdd-factory" ]]; then
+    [[ -f "${PUBLISHED:-}" && -n "${PUBLISHED_SHA256:-}" ]] \
+        || die "vsdd-factory needs the published archive and its hash"
+    python3 -I "$(dirname "${BASH_SOURCE[0]}")/compare-published.py" \
+        "${PUBLISHED}" "${PUBLISHED_SHA256}" "${ARCHIVE}"
+fi
 
 "${COSIGN}" sign-blob --yes --bundle "${ARCHIVE}.bundle" "${ARCHIVE}"
 "${COSIGN}" sign-blob --yes --bundle "${DIR}/install.meta.yaml.bundle" "${DIR}/install.meta.yaml"

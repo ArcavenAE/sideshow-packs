@@ -6,7 +6,8 @@ name: Release pack
 #            records a hash for each; runs this repository's scripts, and for
 #            wardrobe also the fetched packer, at the pinned commit
 #   test     installs and tries the checked archive on clean macOS and Ubuntu
-#   sign     compares the hashes, then signs
+#   sign     compares the hashes, then signs; vsdd-factory is first compared with
+#            its published archive
 #   publish  compares the hashes; refuses every pack for now
 # Started by hand or by the intake job, from main only. A tag push starts nothing.
 
@@ -27,7 +28,7 @@ on:
         type: string
         default: ""
       sign:
-        description: Sign the checked files (only testpack, started by hand, for now)
+        description: Sign the checked files (testpack or vsdd-factory 1.0.0-rc.25, started by hand)
         type: boolean
         default: false
       publish:
@@ -288,15 +289,26 @@ jobs:
           echo "f7622ed3cf22e55e1ae6377c080979ff77a22da9981c11df222a2e444991e7cf  ${RUNNER_TEMP}/bin/cosign" | sha256sum -c
           chmod +x "${RUNNER_TEMP}/bin/cosign"
 
+      - name: Download the published archive
+        if: inputs.pack == 'vsdd-factory'
+        run: |
+          set -euo pipefail
+          wget -qO "${RUNNER_TEMP}/published.tar.gz" \
+            https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/vsdd-factory-1.0.0-rc.25-arcaven.tar.gz
+          echo "6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1  ${RUNNER_TEMP}/published.tar.gz" | sha256sum -c
+
       - name: Sign
         id: sign
         env:
           PACK: ${{ inputs.pack }}
+          VERSION: ${{ inputs.version }}
           EVENT: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
           PACK_HASHES: ${{ needs.check.outputs.hashes }}
           COSIGN: ${{ runner.temp }}/bin/cosign
           PACK_DIR: ${{ runner.temp }}/checked
+          PUBLISHED: ${{ runner.temp }}/published.tar.gz
+          PUBLISHED_SHA256: 6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1
         run: bash scripts/sign-pack.sh "${PACK_DIR}"
 
       - name: Attest provenance (GitHub native)
@@ -310,6 +322,7 @@ jobs:
           name: signed
           path: ${{ runner.temp }}/checked
           if-no-files-found: error
+          retention-days: 1
 
   # This job downloads "checked". The signature bundles are in "signed", so when
   # publishing opens it has to take the signed files.
