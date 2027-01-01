@@ -103,8 +103,11 @@ the commits the register pins, requires the build's archive to hold exactly the
 same paths, modes and contents in one archive with nothing after its last entry,
 and writes the release files itself. A version
 with no pinned commit is not built. The `testpack` is the exception: it has no
-upstream, is put together from this repository's own files and needs no pin. The
-wardrobe pack has no register yet, so it does not pass this job.
+upstream, is put together from this repository's own files and needs no pin. For
+the wardrobe pack the job runs `scripts/pack.sh` from the wardrobe repository,
+only at the commit `registry/wardrobe-pack-support.yaml` pins. Approving a pin
+trusts that packer with the whole check job. That register
+pins no version yet, so no wardrobe release passes this job.
 
 ## Related orchestrator issues
 

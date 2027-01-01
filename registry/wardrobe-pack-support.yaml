@@ -1,0 +1,11 @@
+# Register for the wardrobe pack. The check job builds a version only when one
+# entry here pins it, with min and max equal to the version and the full commit
+# of its wardrobe-v<version> tag:
+#
+#   validated:
+#     - min: "<version>"
+#       max: "<version>"
+#       upstream_commit: "<40 hex characters>"
+#
+# No version is pinned yet.
+validated: []

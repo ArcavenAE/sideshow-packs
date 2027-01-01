@@ -2,7 +2,7 @@
 # build-wardrobe.sh: build the wardrobe release artifact (SP1, design
 # docs/design/2026-11-19-i626-vendor-packs-as-marvel-teams.md, section 4.6).
 #
-# wardrobe is ours: acquisition is a git clone at the tag wardrobe-v<version>,
+# wardrobe is ours: acquisition is a fetch of the tag wardrobe-v<version>,
 # then wardrobe's own scripts/pack.sh lays out the release folder
 # (company.toml with the version, roles/, contents/, scripts/, pack.yaml).
 # This script adds the sideshow-packs parts, as build-vsdd-factory.sh does:
@@ -22,7 +22,7 @@
 #                     non-default value is recorded as src_override in
 #                     install.meta and the artifact must not publish.
 #   EXPECTED_UPSTREAM_SHA (default: empty) when set, the build fails unless
-#                     the cloned tag's commit equals it.
+#                     the fetched tag's commit equals it.
 #   OUT_DIR           (default: ./artifacts)
 #   COSIGN            (default: 0)
 
@@ -76,9 +76,15 @@ echo "[build-wardrobe] version=${WARDROBE_VERSION} tag=${TAG}"
 echo "[build-wardrobe] src=${WARDROBE_SRC}"
 mkdir -p "${OUT_DIR}"
 
-# 1. Acquire: shallow clone at the tag, never a branch head.
-if ! git clone --quiet --depth 1 --branch "${TAG}" "${WARDROBE_SRC}" "${WORK}/src" 2>"${WORK}/clone.err"; then
-    echo "[build-wardrobe] FATAL: cannot clone tag ${TAG} from ${WARDROBE_SRC}"
+# 1. Acquire: fetch refs/tags/<tag> by its full name, so that a branch of the
+#    same name is not taken for the tag.
+FETCH_SRC="${WARDROBE_SRC}"
+# a relative path would be read from inside the new repository
+[[ -d "${FETCH_SRC}" ]] && FETCH_SRC="$(cd "${FETCH_SRC}" && pwd)"
+if ! { git init --quiet "${WORK}/src" \
+    && git -C "${WORK}/src" fetch --quiet --depth 1 --no-tags "${FETCH_SRC}" "refs/tags/${TAG}" \
+    && git -C "${WORK}/src" checkout --quiet --detach FETCH_HEAD; } 2>"${WORK}/clone.err"; then
+    echo "[build-wardrobe] FATAL: cannot fetch tag ${TAG} from ${WARDROBE_SRC}"
     sed 's/^/  /' "${WORK}/clone.err"
     exit 1
 fi
@@ -103,7 +109,15 @@ if [[ "${PACK_YAML_VERSION}" != "${WARDROBE_VERSION}" ]]; then
     exit 1
 fi
 
-# 3. Lay out the release folder with wardrobe's own packer.
+# 3. Lay out the release folder with wardrobe's own packer. It is run only as a
+#    regular file of the commit: not a link, not under a linked folder, and
+#    with the bytes the commit records.
+packer="$(git -C "${WORK}/src" ls-tree HEAD -- scripts/pack.sh)"
+if [[ ! "${packer}" =~ ^100(644|755)\ blob\ ([0-9a-f]+) ]] \
+    || [[ "$(git -C "${WORK}/src" hash-object --no-filters -- scripts/pack.sh)" != "${BASH_REMATCH[2]}" ]]; then
+    echo "[build-wardrobe] FATAL: scripts/pack.sh is not a regular file of commit ${TAG_COMMIT} as recorded"
+    exit 1
+fi
 PACK_STAGE="${WORK}/pack"
 bash "${WORK}/src/scripts/pack.sh" "${PACK_STAGE}"
 for p in company.toml roles contents scripts pack.yaml; do
