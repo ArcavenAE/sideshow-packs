@@ -30,9 +30,10 @@
 #                  May be a local clone path for offline/prototype runs;
 #                  a non-default value is recorded as src_override in
 #                  install.meta and the artifact must not publish.
-#   EXPECTED_UPSTREAM_SHA (default: empty) — when set, the build fails
-#                  unless the cloned tag's commit equals it (set by
-#                  upstream-intake from its soak observation).
+#   EXPECTED_UPSTREAM_SHA (default: empty) every build starts from the commit
+#                  the register pins for the version; when this is set and
+#                  differs from that pin, the build stops (upstream-intake
+#                  sets it from its soak observation).
 #   OUT_DIR        (default: ./artifacts)
 #   VSDD_REGISTER  (default: registry/vsdd-factory-pack-support.yaml)
 #   COSIGN         (default: 0)

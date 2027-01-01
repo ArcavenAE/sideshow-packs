@@ -171,6 +171,7 @@ echo "=== B: an unaltered vsdd-factory pack is accepted ==="
 run_check vsdd-factory "${VSDD_V}" "${DIR}/good-vsdd" "${DIR}/ck-vsdd"
 check_eq "B1 vsdd accepted" 0 "${rc}"
 [[ "${rc}" == 0 ]] || bad "B1 output" "${log}"
+dash=$'\xe2\x80\x94' # the generated pack.yaml holds this character
 want='644 .claude-plugin/plugin.json {"name":"vsdd-factory","version":"1.0.0-rc.25"}
 644 LICENSE MIT vsdd
 644 agents/a.md agent
@@ -184,7 +185,7 @@ want='644 .claude-plugin/plugin.json {"name":"vsdd-factory","version":"1.0.0-rc.
 644 hooks/hooks.json.c {}
 644 hooks/hooks.json.d {}
 644 hooks/hooks.json.e {}
-644 pack.yaml # pack.yaml — consumed by sideshow to apply the consumer contract.
+644 pack.yaml # pack.yaml '"${dash}"' consumed by sideshow to apply the consumer contract.
 644 resolvers-registry.toml # none
 644 skills/s/SKILL.md skill'
 check_eq "B2 vsdd accepted pack holds the hand-written list" "${want}" \

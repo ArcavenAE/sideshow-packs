@@ -3,9 +3,10 @@
 # its pinned sources, after the build's archive matches them.
 #
 # The pack is put together a second time, here, by this repository's own scripts
-# from the commits the register pins. The build's archive must hold exactly the
-# same paths, types, modes and contents. <out-dir> gets the files made here;
-# nothing the build wrote is copied.
+# from the commits the register pins (the testpack has no upstream, so it is put
+# together from this repository's own files). The build's archive must hold
+# exactly the same paths, types, modes and contents. <out-dir> gets the files
+# made here; nothing the build wrote is copied.
 #
 # Environment: PACK, VERSION, EXPECTED_SHA (may be empty). The source and
 # register overrides of the build scripts are for the tests.
