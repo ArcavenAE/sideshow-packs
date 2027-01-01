@@ -309,6 +309,101 @@ for suffix in tar tar.gz; do
     done
 done
 
+# named <archive> <kind>: a good file, an entry with an empty type whose name
+# comes from its header, a pax record or a GNU long name, then another file. The
+# outermost record that names the entry wins; a name ending in "/" is a folder.
+named() {
+    python3 -I - "$1" "$2" <<'PY'
+import gzip, sys, tarfile
+out, kind = sys.argv[1], sys.argv[2]
+
+def block(name, type_, size):
+    m = tarfile.TarInfo(name)
+    m.type, m.size, m.mode = type_, size, 0o755
+    return m.tobuf(tarfile.USTAR_FORMAT)
+
+def padded(data):
+    return data + b"\0" * (-len(data) % 512)
+
+def pax(**records):
+    body = b""
+    for key, value in records.items():
+        rest = (" %s=%s\n" % (key, value)).encode()
+        n = len(rest) + len(str(len(rest)))
+        n = len(rest) + len(str(n))
+        body += str(n).encode() + rest
+    return block("pax", tarfile.XHDTYPE, len(body)) + padded(body)
+
+def long(name):
+    body = name.encode() + b"\0"
+    return block("././@LongLink", tarfile.GNUTYPE_LONGNAME, len(body)) + padded(body)
+
+def entry(name, size, data=None):
+    """An empty-type entry; data defaults to as many bytes as the header says."""
+    return block(name, tarfile.AREGTYPE, size) + padded(b"x" * size if data is None else data)
+
+def no_number():
+    e = entry("p/sub", 0)
+    return pax(path="p/sub/") + e[:124] + b"zzzzzzzzzzz\0" + e[136:]
+
+kinds = {
+    "paxname": lambda: pax(path="p/sub/") + entry("p/sub", 512),
+    "gnuname": lambda: long("p/sub/") + entry("p/sub", 512),
+    "paxzero": lambda: pax(path="p/sub/", size="0") + entry("p/sub", 512, b""),
+    "gnuzero": lambda: long("p/sub/") + pax(size="0") + entry("p/sub", 512, b""),
+    "paxraw": lambda: pax(comment="c") + entry("p/sub/", 512),
+    "gnuraw": lambda: long("p/sub/") + entry("p/sub/", 512),
+    "gnuover": lambda: long("p/sub/") + pax(path="p/sub") + entry("p/sub", 512),
+    "empty-paxname": lambda: pax(path="p/sub/") + entry("p/sub", 0),
+    "empty-gnuname": lambda: long("p/sub/") + entry("p/sub", 0),
+    "empty-paxraw": lambda: pax(comment="c") + entry("p/sub/", 0),
+    "empty-bare": lambda: entry("p/sub/", 0),
+    "file-gnuover": lambda: long("p/file") + pax(path="p/file/") + entry("p/file", 1),
+    "file-paxover": lambda: pax(path="p/file") + long("p/file/") + entry("p/file", 1),
+    # damaged: a size field that is not a number, and a long name cut short
+    "damaged-size": no_number,
+    "damaged-name": lambda: long("p/" + "n" * 600 + "/")[:700],
+}
+data = block("p/hello.sh", tarfile.REGTYPE, 1) + padded(b"x") + kinds[kind]()
+if kind != "damaged-name":
+    data += block("p/after", tarfile.REGTYPE, 1) + padded(b"x") + b"\0" * 1024
+with open(out, "wb") as f:
+    f.write(gzip.compress(data) if out.endswith(".gz") else data)
+PY
+}
+for suffix in tar tar.gz; do
+    for kind in paxname gnuname paxzero gnuzero paxraw gnuraw gnuover; do
+        d="$DIR/r11-named-$kind-$suffix"
+        named "$d.$suffix" "$kind"
+        if ! unpack "$d.$suffix" "$d" && grep -q 'folder entry with a size' "$DIR/r11.out" \
+            && [[ ! -e "$d/p/hello.sh" ]]; then
+            ok "R11 $kind folder size .$suffix refused with nothing unpacked"
+        else bad "R11 a folder named by $kind with a size (.$suffix) is not refused" "$DIR/r11.out"; fi
+    done
+    for kind in empty-paxname empty-gnuname empty-paxraw empty-bare; do
+        d="$DIR/r11-named-$kind-$suffix"
+        named "$d.$suffix" "$kind"
+        if unpack "$d.$suffix" "$d" && [[ -d "$d/p/sub" && -f "$d/p/after" ]]; then
+            ok "R11 $kind .$suffix unpacks as a folder"
+        else bad "R11 $kind .$suffix does not unpack as a folder" "$DIR/r11.out"; fi
+    done
+    for kind in file-gnuover file-paxover; do
+        d="$DIR/r11-named-$kind-$suffix"
+        named "$d.$suffix" "$kind"
+        if unpack "$d.$suffix" "$d" && [[ -f "$d/p/file" && -f "$d/p/after" ]]; then
+            ok "R11 $kind .$suffix unpacks as a file"
+        else bad "R11 $kind .$suffix does not unpack as a file" "$DIR/r11.out"; fi
+    done
+    for kind in damaged-size damaged-name; do
+        d="$DIR/r11-named-$kind-$suffix"
+        named "$d.$suffix" "$kind"
+        if ! unpack "$d.$suffix" "$d" && grep -q '^\[unpack-pack\]' "$DIR/r11.out" \
+            && ! grep -q Traceback "$DIR/r11.out" && [[ ! -e "$d/p/hello.sh" ]]; then
+            ok "R11 $kind .$suffix refused with a message"
+        else bad "R11 $kind .$suffix is not refused cleanly" "$DIR/r11.out"; fi
+    done
+done
+
 echo "=== R12: an archive not accounted for to the last byte is refused ==="
 # broken <out> <kind>: a .tar or .tar.gz with a first file and then <kind>
 broken() {
