@@ -13,7 +13,7 @@ ROOT="$(cd "${SD}/.." && pwd)"
 BUILD="${SD}/build-bmad-skills.sh"
 CHECK="${SD}/check-support.sh"
 REAL_REG="${ROOT}/registry/bmad-pack-support.yaml"
-DIR="$(mktemp -d -t build-bmad-skills-test-XXXXXX)"
+DIR="$(mktemp -d -t build-bmad-skills-test-XXXXXX)" || exit 1
 trap 'rm -rf "$DIR"' EXIT
 DIR="$(cd "${DIR}" && pwd -P)"
 
@@ -174,6 +174,12 @@ check_eq "T2l the build says it is unsigned" "unsigned-local-build" \
 check_eq "T2m file-manifest lists a captured file" "1" \
     "$(grep -c ',\.claude/skills/bmad-build/SKILL.md$' "${OUT}/file-manifest.csv" 2>/dev/null)"
 check_eq "T2n no npm, node, uv, pip, curl, wget or gh call in a successful build" "0:" "${rc}:$(tr '\n' ' ' < "${CALLS}")"
+
+# The release check job runs verify-artifact.sh on this build.
+vout="$(bash "${SD}/verify-artifact.sh" "${OUT}" 2>&1)"
+rc_v=$?
+check_eq "T2p verify-artifact passes on a direct-tree bmad build" "0" "${rc_v}"
+[[ "${rc_v}" == "0" ]] || echo "${vout}" | sed 's/^/    /'
 
 # The notices take their modes from the tag, not from the caller's umask.
 mode_of() { python3 -I -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$1" 2>/dev/null; }

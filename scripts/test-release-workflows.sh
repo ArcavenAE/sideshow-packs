@@ -9,7 +9,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DIR="$(mktemp -d -t release-wf-XXXXXX)"
+DIR="$(mktemp -d -t release-wf-XXXXXX)" || exit 1
 trap 'rm -rf "$DIR"' EXIT
 
 # The check, test, sign and publish jobs, written out. They decide what gets
@@ -77,6 +77,20 @@ check:
           echo "${hashes}"
           echo "END_OF_HASHES"
         } >> "${GITHUB_OUTPUT}"
+    - name: Install yq
+      run: |
+        mkdir -p "${RUNNER_TEMP}/bin"
+        wget -qO "${RUNNER_TEMP}/bin/yq" \
+          https://github.com/mikefarah/yq/releases/download/v4.53.2/yq_linux_amd64
+        echo "d56bf5c6819e8e696340c312bd70f849dc1678a7cda9c2ad63eebd906371d56b  ${RUNNER_TEMP}/bin/yq" | sha256sum -c
+        chmod +x "${RUNNER_TEMP}/bin/yq"
+        echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+    - name: Verify the artifact
+      env:
+        CHECKED_DIR: ${{ runner.temp }}/checked
+        EXPECT_PACK: ${{ inputs.pack }}
+        EXPECT_VERSION: ${{ inputs.version }}
+      run: bash scripts/verify-artifact.sh "${CHECKED_DIR}"
     - name: Upload the checked files
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
       with:

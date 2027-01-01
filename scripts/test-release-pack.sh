@@ -9,7 +9,7 @@
 set -uo pipefail
 
 SD="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DIR="$(mktemp -d -t release-pack-XXXXXX)"
+DIR="$(mktemp -d -t release-pack-XXXXXX)" || exit 1
 trap 'rm -rf "$DIR"' EXIT
 
 PASS=0
@@ -118,6 +118,56 @@ if OUT_DIR="$DIR/r6" VERSION=0.0.1 bash "$SD/build-testpack.sh" > "$DIR/r6.out" 
         && -f "$DIR/r6/file-manifest.csv" && -f "$DIR/r6/exec-manifest.txt" ]]; then
     ok "R6 testpack built"
 else bad "R6 testpack" "$DIR/r6.out"; fi
+if bash "$SD/verify-artifact.sh" "$DIR/r6" > "$DIR/r6v.out" 2>&1; then
+    ok "R6b verify-artifact passes on the testpack"
+else bad "R6b verify-artifact refused the testpack" "$DIR/r6v.out"; fi
+
+# a copy of the built testpack; the command then changes it. $1 name
+variant() { cp -R "$DIR/r6" "$DIR/$1"; }
+# rewrite the tarball from its own contents after a change. $1 dir, $2 command run in the pack root
+repack() {
+    local t="$1/testpack-0.0.1-arcaven.tar.gz" x="$1.tree"
+    mkdir -p "$x" && tar -xzf "$t" -C "$x" && (cd "$x/testpack-0.0.1" && eval "$2") && COPYFILE_DISABLE=1 tar -C "$x" -czf "$t" testpack-0.0.1
+}
+set_meta() { yq -i "$2" "$1/install.meta.yaml"; } # $1 dir, $2 yq expression
+refused() { # name, dir, text the refusal carries, extra environment
+    if env ${4:-} bash "$SD/verify-artifact.sh" "$2" > "$2.out" 2>&1; then bad "$1 was accepted" "$2.out"
+    elif grep -qF -- "$3" "$2.out"; then ok "$1"
+    else bad "$1 refused without '$3'" "$2.out"; fi
+}
+
+variant stale && repack "$DIR/stale" 'printf "#!/bin/sh\necho changed\n" > hello.sh'
+refused "R6c content that differs from file-manifest.csv" "$DIR/stale" "differs from file-manifest.csv: hello.sh"
+variant notar && mv "$DIR/notar/testpack-0.0.1-arcaven.tar.gz" "$DIR/notar.away"
+refused "R6d a missing tarball" "$DIR/notar" "no tarball"
+variant other
+refused "R6e another pack than asked for" "$DIR/other" "asked for bmad" EXPECT_PACK=bmad
+refused "R6f another version than asked for" "$DIR/other" "asked for 9.9.9" EXPECT_VERSION=9.9.9
+variant linked && repack "$DIR/linked" 'ln -s hello.sh extra'
+refused "R6g a link inside the tarball" "$DIR/linked" "not a plain file"
+variant unlisted && set_meta "$DIR/unlisted" '.pack.name = "bmad" | .acquisition.method = "direct-tree"'
+refused "R6h direct-tree at a version the register does not list" "$DIR/unlisted" "composition drift"
+variant noblock && set_meta "$DIR/noblock" '.pack.name = "bmad"'
+refused "R6i no composition and not direct-tree" "$DIR/noblock" "composition drift"
+variant drift && set_meta "$DIR/drift" '.pack.name = "bmad" | .acquisition.method = "direct-tree" | .composition.modules_from_manifest = [{"name": "core", "source": "bundled"}]'
+refused "R6j direct-tree with a differing composition" "$DIR/drift" "composition drift"
+# in a pack root, write file-manifest.csv for the files there and copy it to $1
+remanifest() {
+    local f h
+    find . -type f ! -name file-manifest.csv | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
+        h="$(shasum -a 256 "$f" | awk '{print $1}')"
+        printf '%s,%s,%s\n' "$h" "$(wc -c < "$f" | tr -d ' ')" "$f"
+    done > file-manifest.csv
+    cp file-manifest.csv "$1/file-manifest.csv"
+}
+variant named && repack "$DIR/named" 'yq -i ".name = \"bmad\"" pack.yaml && remanifest "$DIR/named"'
+refused "R6l pack.yaml names another pack" "$DIR/named" "pack.yaml names bmad" EXPECT_PACK=testpack
+variant sep && repack "$DIR/sep" 'printf x > "$(printf "a\342\200\250b.txt")" && remanifest "$DIR/sep"'
+if bash "$SD/verify-artifact.sh" "$DIR/sep" > "$DIR/sepv.out" 2>&1; then
+    ok "R6m a file name holding U+2028 verifies"
+else bad "R6m a file name holding U+2028 was refused" "$DIR/sepv.out"; fi
+if grep -q 'no composition recorded' "$DIR/r6v.out"; then ok "R6k says no composition was recorded"
+else bad "R6k claims a check over no modules" "$DIR/r6v.out"; fi
 
 echo "=== R9: verify refuses every entry the hash list does not name ==="
 unlisted() { # name, command that adds the entry inside the dir

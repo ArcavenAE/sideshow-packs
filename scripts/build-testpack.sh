@@ -33,6 +33,7 @@ bash "${SCRIPT_DIR}/write-exec-manifest.sh" "${STAGE}" "${OUT_DIR}/exec-manifest
     done
 ) > "${OUT_DIR}/file-manifest.csv"
 
+cp "${OUT_DIR}/file-manifest.csv" "${STAGE}/file-manifest.csv"
 TARBALL="${OUT_DIR}/${NAME}-arcaven.tar.gz"
 COPYFILE_DISABLE=1 tar -C "${WORK}" -czf "${TARBALL}" "${NAME}"
 

@@ -38,9 +38,25 @@ VERSION="$(yq -r '.pack.version' "${META}")"
 REVISION="$(yq -r '.pack.packaging_revision // ""' "${META}")"
 echo "== ${PACK} ${VERSION}${REVISION:+ ${REVISION}}"
 
+# the release workflow says what it asked to have built
+if [[ -n "${EXPECT_PACK:-}" && "${PACK}" != "${EXPECT_PACK}" ]]; then
+    bad "install.meta names pack ${PACK}; asked for ${EXPECT_PACK}"
+fi
+if [[ -n "${EXPECT_VERSION:-}" && "${VERSION}" != "${EXPECT_VERSION}" ]]; then
+    bad "install.meta names version ${VERSION}; asked for ${EXPECT_VERSION}"
+fi
+
 # ---- 1. composition, against the register that declares it ----------------
 REG="$(dirname "$0")/../registry/${PACK}-pack-support.yaml"
-if [[ -f "${REG}" ]]; then
+# A direct-tree capture has no installer manifest to compare with the register.
+METHOD="$(yq -r '.acquisition.method // ""' "${META}")"
+HAS_COMPOSITION="$(yq -r 'has("composition")' "${META}")"
+DIRECT_VERSIONS=""
+[[ -f "${REG}" ]] && DIRECT_VERSIONS="$(yq -r '.direct_tree[].version' "${REG}")"
+if [[ "${METHOD}" == "direct-tree" && "${HAS_COMPOSITION}" == "false" ]] \
+    && grep -qxF -- "${VERSION}" <<<"${DIRECT_VERSIONS}"; then
+    note "skip" "direct-tree build records no composition"
+elif [[ -f "${REG}" ]]; then
     DECLARED="$(yq -r '.default_modules // ""' "${REG}")"
     if [[ -n "${DECLARED}" ]]; then
         # core is always present and never listed in default_modules.
@@ -64,7 +80,9 @@ fi
 
 # ---- 2. pins resolved to versions AND shas -------------------------------
 UNPINNED="$(yq -r '[.composition.modules_from_manifest[] | select(.source == "external") | select((.sha // "") == "")] | length' "${META}")"
-if [[ "${UNPINNED}" == "0" ]]; then
+if [[ "${HAS_COMPOSITION}" == "false" ]]; then
+    note "skip" "no composition recorded"
+elif [[ "${UNPINNED}" == "0" ]]; then
     ok "every module carries a resolved sha"
 else
     # Not fatal: pre-6.4.0 bmad has no pin mechanism at all (no-pin-mechanism
@@ -101,9 +119,18 @@ fi
 
 # ---- 4. pack.yaml present and coherent inside the artifact ---------------
 TARBALL="$(find "${DIR}" -maxdepth 1 -name '*.tar.gz' | head -1)"
+[[ -n "${TARBALL}" ]] || { bad "no tarball in ${DIR}"; exit 1; }
+EXTRACT="$(mktemp -d)" || exit 1
+trap 'rm -rf "${EXTRACT}"' EXIT
+bash "$(dirname "$0")/unpack-pack.sh" "${TARBALL}" "${EXTRACT}/tree" \
+    || { bad "the tarball was not unpacked"; exit 1; }
 if [[ -n "${TARBALL}" ]]; then
-    PY="$(tar -tzf "${TARBALL}" | grep -m1 '/pack\.yaml$' || true)"
+    PY="$(tar -tzf "${TARBALL}" | grep -m1 -E '^[^/]+/pack\.yaml$' || true)"
     if [[ -n "${PY}" ]]; then
+        PN="$(tar -xzOf "${TARBALL}" "${PY}" | yq -r '.name')"
+        [[ "${PN}" == "${PACK}" ]] \
+            && ok "pack.yaml name matches (${PN})" \
+            || bad "pack.yaml names ${PN}, install.meta says ${PACK}"
         PV="$(tar -xzOf "${TARBALL}" "${PY}" | yq -r '.version')"
         [[ "${PV}" == "${VERSION}" ]] \
             && ok "pack.yaml version matches (${PV})" \
@@ -143,8 +170,6 @@ if [[ -n "${TARBALL}" ]]; then
     else
         bad "no pack.yaml inside the tarball"
     fi
-else
-    note "info" "no tarball in ${DIR} (unsigned test build keeps it as a workflow artifact)"
 fi
 
 # ---- 5. file-manifest.csv travels inside the tarball ----------------------
@@ -166,6 +191,39 @@ if [[ -n "${TARBALL}" ]]; then
         if grep -q -E ',file-manifest\.csv$' "${MANIFEST}"; then
             bad "file-manifest.csv lists itself; its own hash cannot be recorded inside it"
         fi
+        # every listed size and hash against the file itself
+        python3 -I - "${EXTRACT}/tree/${IN_MANIFEST%%/*}" "${MANIFEST}" <<'PY' || fail=1
+import hashlib, os, sys
+root, manifest = sys.argv[1], sys.argv[2]
+found = {os.path.relpath(os.path.join(d, n), root) for d, _, names in os.walk(root) for n in names}
+found.discard("file-manifest.csv")
+wrong, seen = [], set()
+# a row ends at a line feed; a file name may hold other separator characters
+rows = open(manifest, encoding="utf-8", newline="").read().split("\n")
+if rows[-1] == "":
+    rows.pop()
+for line in rows:
+    parts = line.split(",", 2)
+    if len(parts) != 3:
+        wrong.append("malformed row: " + line)
+        continue
+    digest, size, path = parts
+    path = os.path.normpath(path)
+    if path in seen or path not in found:
+        wrong.append("listed twice or not in the tarball: " + path)
+        continue
+    seen.add(path)
+    with open(os.path.join(root, path), "rb") as handle:
+        data = handle.read()
+    if size.strip() != str(len(data)) or digest != hashlib.sha256(data).hexdigest():
+        wrong.append("differs from file-manifest.csv: " + path)
+wrong += ["not listed in file-manifest.csv: " + path for path in sorted(found - seen)]
+for why in wrong[:10]:
+    print("  %-9s %s" % ("FAIL", why))
+if not wrong:
+    print("  %-9s %s" % ("ok", "every file matches its size and hash"))
+sys.exit(1 if wrong else 0)
+PY
         TAR_FILES="$(tar -tvzf "${TARBALL}" | grep -c '^-' || true)"
         [[ "${TAR_FILES}" == "$(( COUNT + 1 ))" ]] \
             && ok "tarball carries ${TAR_FILES} files: the ${COUNT} listed plus the manifest" \
@@ -197,12 +255,9 @@ if [[ -n "${TARBALL}" ]]; then
         else
             bad "file-manifest.csv has no row for exec-manifest.txt; it must be written before the hash pass"
         fi
-        EXTRACT="$(mktemp -d)"
-        tar -xzf "${TARBALL}" -C "${EXTRACT}"
-        ROOT="${EXTRACT}/${IN_EXEC%%/*}"
+        ROOT="${EXTRACT}/tree/${IN_EXEC%%/*}"
         ACTUAL_EXEC="$(cd "${ROOT}" && find . -type f -perm -0100 | sed 's|^\./||' | LC_ALL=C sort)"
         LISTED_EXEC="$(grep -v '^[[:space:]]*$' "${ROOT}/exec-manifest.txt" | LC_ALL=C sort || true)"
-        rm -rf "${EXTRACT}"
         if [[ "${ACTUAL_EXEC}" == "${LISTED_EXEC}" ]]; then
             ok "exec-manifest.txt lists exactly the executable files ($(grep -c . <<<"${ACTUAL_EXEC}" || true))"
         else
