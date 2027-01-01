@@ -259,6 +259,56 @@ refused_entry absolute 'outside the target'
 refused_entry many 'too many entries' UNPACK_MAX_ENTRIES=4
 refused_entry large 'too large' UNPACK_MAX_BYTES=1024
 
+# folder <archive> <kind>: a good file, a folder entry that carries a size, then
+# another file. header: the size is in the entry's header. pax: only a pax record
+# gives it. hidden: the header gives it and a pax record says 0. oldstyle: a plain
+# file entry with an empty type and a name ending in "/", which reads as a folder.
+folder() {
+    python3 -I - "$1" "$2" <<'PY'
+import gzip, sys, tarfile
+out, kind = sys.argv[1], sys.argv[2]
+
+def header(name, type_=tarfile.REGTYPE, size=0, pax=None):
+    m = tarfile.TarInfo(name)
+    m.type, m.size, m.mode = type_, size, 0o755
+    if pax is None:
+        return m.tobuf(tarfile.USTAR_FORMAT)
+    m.pax_headers = {"size": pax}
+    return m.tobuf(tarfile.PAX_FORMAT)
+
+def sized(block, size):
+    """block with its last header's size field set and the checksum redone."""
+    head = bytearray(block[-512:])
+    head[124:136] = b"%011o\0" % size
+    head[148:156] = b" " * 8
+    head[148:156] = b"%06o\0 " % sum(head)
+    return block[:-512] + bytes(head)
+
+data = header("p/hello.sh", size=1) + b"x".ljust(512, b"\0")
+if kind == "header":
+    data += header("p/sub", tarfile.DIRTYPE, size=512)
+elif kind == "pax":
+    data += header("p/sub", tarfile.DIRTYPE, pax="512")
+elif kind == "hidden":
+    data += sized(header("p/sub", tarfile.DIRTYPE, pax="0"), 512)
+elif kind == "oldstyle":
+    data += header("p/sub/", tarfile.AREGTYPE, size=512)
+data += header("p/after", size=1) + b"x".ljust(512, b"\0") + b"\0" * 1024
+with open(out, "wb") as f:
+    f.write(gzip.compress(data) if out.endswith(".gz") else data)
+PY
+}
+for suffix in tar tar.gz; do
+    for kind in header pax hidden oldstyle; do
+        d="$DIR/r11-folder-$kind-$suffix"
+        folder "$d.$suffix" "$kind"
+        if ! unpack "$d.$suffix" "$d" && grep -q 'folder entry with a size' "$DIR/r11.out" \
+            && [[ ! -e "$d/p/hello.sh" ]]; then
+            ok "R11 $kind folder size .$suffix refused with nothing unpacked"
+        else bad "R11 a folder entry with a size ($kind, .$suffix) is not refused" "$DIR/r11.out"; fi
+    done
+done
+
 echo "=== R12: an archive not accounted for to the last byte is refused ==="
 # broken <out> <kind>: a .tar or .tar.gz with a first file and then <kind>
 broken() {
