@@ -252,7 +252,9 @@ yq -o json '.' "$DIR/expected.yml" > "$DIR/expected.json" || { echo "FAIL: the w
 problems() { # workflow-dir
     local wd="$1" rp="$1/release-pack.yml" j f
     [[ -f "$wd/build-pack.yml" ]] && echo "build-pack.yml is still present"
-    [[ -f "$wd/reattest-release.yml" ]] && echo "reattest-release.yml is still present"
+    for f in reattest-release.yml reattest-release.yaml; do
+        [[ -f "$wd/$f" ]] && echo "$f is still present"
+    done
     if [[ ! -f "$rp" ]]; then echo "release-pack.yml is missing"; return 0; fi
     j="$DIR/rp.json"
     yq -o json '.' "$rp" > "$j" || { echo "release-pack.yml is not readable YAML"; return 0; }
