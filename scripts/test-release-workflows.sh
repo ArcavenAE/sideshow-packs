@@ -29,6 +29,7 @@ check:
       uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c
       with:
         egress-policy: audit
+        disable-sudo-and-containers: true
     - name: Require main
       id: require-main
       env:
@@ -294,6 +295,9 @@ problems() { # workflow-dir
         (.jobs.build // {} | [steps[] | select((.uses // "") | startswith("step-security/harden-runner@"))]
          | if length == 0 or .[0].with["disable-sudo-and-containers"] != true
            then "build: sudo and containers are not disabled" else empty end),
+        (.jobs.check // {} | [steps[] | select((.uses // "") | startswith("step-security/harden-runner@"))]
+         | if length == 0 or .[0].with["disable-sudo-and-containers"] != true
+           then "check: sudo and containers are not disabled" else empty end),
         (keys[] | select(. as $k | ["name", "on", "permissions", "jobs"] | index($k) == null) | "workflow: \(.) is set"),
         (.jobs | to_entries[] | .key as $n | .value
          | (keys[] | select(. as $k | ["needs", "if", "strategy", "runs-on", "timeout-minutes", "permissions", "outputs", "steps"]
@@ -432,6 +436,7 @@ planted ignored_hash '(.jobs.test.steps[] | select(.name == "Compare the hashes"
 planted chmod_first '(.jobs.check.steps) += [{"run": "wget -qO /tmp/t https://example.invalid/t\nchmod +x /tmp/t\necho \"0000000000000000000000000000000000000000000000000000000000000000  /tmp/t\" | sha256sum -c"}]' 'not checked before it is used'
 planted intake_chmod_first '.jobs.intake.steps += [{"run": "wget -qO /tmp/t https://example.invalid/t\n/tmp/t\nsha256sum -c sums"}]' 'not checked before it is used' upstream-intake.yml
 planted containers_allowed 'del(.jobs.build.steps[0].with."disable-sudo-and-containers")' 'containers are not disabled'
+planted check_containers_allowed 'del(.jobs.check.steps[0].with."disable-sudo-and-containers")' 'check: sudo and containers are not disabled'
 planted test_compare_continues '(.jobs.test.steps[] | select(.name == "Compare the hashes"))."continue-on-error" = true' 'test: the job differs'
 planted test_unpack_skipped '(.jobs.test.steps[] | select(.name == "Unpack the archive")).if = "false"' 'test: the job differs'
 planted unpack_ignored '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run += " || true"' 'test: the job differs'

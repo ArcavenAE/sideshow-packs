@@ -313,8 +313,9 @@ refused "N1 bmad with no pinned commit" "no upstream_commit"
 yq 'del(.validated[0].upstream_commit)' "${DIR}/vsdd.yaml" > "${DIR}/vnopin.yaml"
 out="${DIR}/ck-vnopin"; VSDD_REG="${DIR}/vnopin.yaml" run_check vsdd-factory "${VSDD_V}" "${DIR}/good-vsdd" "$out"
 refused "N2 vsdd-factory with no pinned commit" "no pinned commit"
+# the version the source has a tag for, so the packer would run if let through
 out="${DIR}/ck-wd-committed"; WD_REG="" WD_MARK="${DIR}/mark-committed" \
-    run_check wardrobe 0.0.0-unpinned "${DIR}/good-wardrobe" "$out"
+    run_check wardrobe "${WD_V}" "${DIR}/good-wardrobe" "$out"
 refused "N3 wardrobe, which the committed register does not pin" "no pinned commit"
 check_eq "N3 no code from the source ran" "" "$(cat "${DIR}/mark-committed" 2>/dev/null)"
 
@@ -407,6 +408,7 @@ echo "=== W: wardrobe is checked only at the commit the register pins ==="
 out="${DIR}/ck-wd"; WD_MARK="${DIR}/mark-good" run_check wardrobe "${WD_V}" "${DIR}/good-wardrobe" "$out"
 check_eq "W1 wardrobe accepted" 0 "${rc}"
 [[ "${rc}" == 0 ]] || bad "W1 output" "${log}"
+check_eq "W1 the marker shows the packer ran" ran "$(sort -u "${DIR}/mark-good" 2>/dev/null)"
 want='644 company.toml name = "wardrobe"
 644 contents/index.yaml index: []
 644 contents/roles/architect.yaml role: architect
@@ -437,6 +439,52 @@ yq '.validated[0].upstream_commit = "abc1234"' "${DIR}/wardrobe.yaml" > "${DIR}/
 wd_refused "W6 a short commit" "${DIR}/wshort.yaml" "not a full commit"
 wardrobe_register "${DIR}/wother.yaml" 0000000000000000000000000000000000000000
 wd_refused "W7 a tag that is not at the pinned commit" "${DIR}/wother.yaml" "provenance mismatch"
+
+# refused on the register alone, before anything is fetched
+unfetched() { # name register needle
+    wd_refused "$1" "$2" "$3"
+    check_eq "$1: nothing fetched" "" "$(grep -F '[build-wardrobe]' <<<"${log}")"
+}
+yq '.validated[0].min = "0.0.1"' "${DIR}/wardrobe.yaml" > "${DIR}/wrange.yaml"
+unfetched "W9 a range that covers the version" "${DIR}/wrange.yaml" "no pinned commit"
+{ echo 'validated: []'; sed 's/^/# /' "${DIR}/wardrobe.yaml"; } > "${DIR}/wcomment.yaml"
+unfetched "W10 a commented entry" "${DIR}/wcomment.yaml" "no pinned commit"
+wardrobe_register "${DIR}/wupper.yaml" "$(git -C "$WD" rev-parse HEAD | tr a-f A-F)"
+unfetched "W11 an upper-case commit" "${DIR}/wupper.yaml" "not a full commit"
+wardrobe_register "${DIR}/wnothex.yaml" "$(printf 'g%.0s' {1..40})"
+unfetched "W12 forty characters that are not hex" "${DIR}/wnothex.yaml" "not a full commit"
+unfetched "W13 a register that cannot be read" "${DIR}/absent.yaml" "cannot read the register"
+for v in '*' '0.3.0"'; do
+    out="${DIR}/ck-wd-v-${pass}-${fail}"
+    run_check wardrobe "$v" "${DIR}/good-wardrobe" "$out"
+    refused "W14 version $v" "not a version"
+done
+out="${DIR}/ck-wd-inherited"
+EXPECTED_UPSTREAM_SHA=0000000000000000000000000000000000000000 run_check wardrobe "${WD_V}" "${DIR}/good-wardrobe" "$out"
+check_eq "W15 the register's pin replaces an inherited one" 0 "${rc}"
+
+# from_source <name> <repo> <needle>: pinned at the repo's HEAD and refused
+from_source() {
+    wardrobe_register "${DIR}/src.yaml" "$(git -C "$2" rev-parse HEAD)"
+    WD_SRC="$2" wd_refused "$1" "${DIR}/src.yaml" "$3"
+}
+mkdir -p "${DIR}/outside/scripts"
+printf '#!/usr/bin/env bash\necho ran >> "${WARDROBE_PACK_MARKER}"\n' > "${DIR}/outside/scripts/pack.sh"
+chmod 755 "${DIR}/outside/scripts/pack.sh"
+L="${DIR}/wd-link"; make_wardrobe "$L" 'role: builder'
+ln -sf "${DIR}/outside/scripts/pack.sh" "$L/scripts/pack.sh"; commit_tag "$L" "wardrobe-v${WD_V}"
+from_source "W16 a packer that is a link" "$L" "not a regular file"
+L="${DIR}/wd-linkdir"; make_wardrobe "$L" 'role: builder'
+mv "$L/scripts" "${DIR}/wd-linkdir-scripts"; ln -s "${DIR}/outside/scripts" "$L/scripts"
+commit_tag "$L" "wardrobe-v${WD_V}"
+from_source "W17 a packer in a folder that is a link" "$L" "not a regular file"
+L="${DIR}/wd-branch"; make_wardrobe "$L" 'role: builder'; commit_tag "$L" other
+git -C "$L" branch "wardrobe-v${WD_V}"
+from_source "W18 a branch where the tag should be" "$L" "cannot fetch tag"
+L="${DIR}/wd-both"; make_wardrobe "$L" 'role: builder'; commit_tag "$L" "wardrobe-v${WD_V}"
+git -C "$L" checkout -q -b "wardrobe-v${WD_V}"
+git -C "$L" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m branch
+from_source "W19 a branch and a tag of one name, pinned at the branch" "$L" "provenance mismatch"
 
 d="${DIR}/alt-wd"; tree="${DIR}/tree-wd"; mkdir -p "$d" "$tree"; cp "${DIR}/good-wardrobe/"* "$d/"
 tar -C "$tree" -xpzf "$d/wardrobe-${WD_V}-arcaven.tar.gz"
