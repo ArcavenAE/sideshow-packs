@@ -5,7 +5,7 @@ name: Release pack
 #   check    compares the build with the pinned sources, writes the release files and
 #            records a hash for each; runs this repository's scripts, and for
 #            wardrobe also the fetched packer, at the pinned commit
-#   test     unpacks the checked archive on clean macOS and Ubuntu
+#   test     installs and tries the checked archive on clean macOS and Ubuntu
 #   sign     compares the hashes, then signs
 #   publish  compares the hashes; refuses every pack for now
 # Started by hand or by the intake job, from main only. A tag push starts nothing.
@@ -231,6 +231,11 @@ jobs:
         env:
           PACK_DIR: ${{ runner.temp }}/checked
         run: bash scripts/unpack-pack.sh "${PACK_DIR}"/*-arcaven.tar.gz "${RUNNER_TEMP}/try"
+
+      - name: Try the pack
+        env:
+          PACK_DIR: ${{ runner.temp }}/checked
+        run: bash scripts/try-pack.sh "${PACK_DIR}"
 
   sign:
     needs: [check, test]

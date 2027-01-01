@@ -98,6 +98,11 @@ and publishes in separate jobs, each with only the permissions it needs. For
 now it signs only the small `testpack`, from a run started by hand, and
 publishes no pack.
 
+Before anything is signed, the test job runs `scripts/try-pack.sh` on macOS and
+Ubuntu. It refuses names that differ only by case, a path from our build jobs,
+executable bits that do not match `exec-manifest.txt`, and a pack script that
+fails or writes into the installed pack. Only the testpack has a script so far.
+
 The check job runs `scripts/check-pack.sh`: it puts the pack together again from
 the commits the register pins, requires the build's archive to hold exactly the
 same paths, modes and contents in one archive with nothing after its last entry,
