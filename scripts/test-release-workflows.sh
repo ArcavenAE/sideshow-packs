@@ -48,35 +48,6 @@ check:
       with:
         name: build
         path: ${{ runner.temp }}/build
-    - name: Record the hashes
-      id: record
-      env:
-        PACK: ${{ inputs.pack }}
-        EXPECTED_SHA: ${{ inputs.expected_sha }}
-        BUILD_DIR: ${{ runner.temp }}/build
-        CHECKED_DIR: ${{ runner.temp }}/checked
-      run: |
-        set -euo pipefail
-        unpacked="${RUNNER_TEMP}/unpacked"
-        mkdir -p "${unpacked}" "${CHECKED_DIR}"
-        bash scripts/unpack-pack.sh "${BUILD_DIR}/pack.tar" "${unpacked}"
-        # only the files a release holds go on; anything else the build left stays behind
-        for f in "${unpacked}"/*-arcaven.tar.gz "${unpacked}/file-manifest.csv" "${unpacked}/exec-manifest.txt" \
-            "${unpacked}/install.meta.json" "${unpacked}/install.meta.yaml"; do
-          [[ -f "${f}" && ! -L "${f}" ]] || { echo "missing from the build: $(basename "${f}")" >&2; exit 1; }
-          cp "${f}" "${CHECKED_DIR}/"
-        done
-        if [[ "${PACK}" == "bmad" && -n "${EXPECTED_SHA}" ]]; then
-          got="$(jq -r '.upstream.commit_sha' "${CHECKED_DIR}/install.meta.json")"
-          [[ "${got}" == "${EXPECTED_SHA}" ]] || { echo "built from ${got}, expected ${EXPECTED_SHA}" >&2; exit 1; }
-        fi
-        cp "${CHECKED_DIR}/install.meta.json" "${CHECKED_DIR}/provenance.json"
-        hashes="$(bash scripts/release-hashes.sh record "${CHECKED_DIR}")"
-        {
-          echo "hashes<<END_OF_HASHES"
-          echo "${hashes}"
-          echo "END_OF_HASHES"
-        } >> "${GITHUB_OUTPUT}"
     - name: Install yq
       run: |
         mkdir -p "${RUNNER_TEMP}/bin"
@@ -85,6 +56,28 @@ check:
         echo "d56bf5c6819e8e696340c312bd70f849dc1678a7cda9c2ad63eebd906371d56b  ${RUNNER_TEMP}/bin/yq" | sha256sum -c
         chmod +x "${RUNNER_TEMP}/bin/yq"
         echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+    - name: Record the hashes
+      id: record
+      env:
+        PACK: ${{ inputs.pack }}
+        VERSION: ${{ inputs.version }}
+        EXPECTED_SHA: ${{ inputs.expected_sha }}
+        BUILD_DIR: ${{ runner.temp }}/build
+        CHECKED_DIR: ${{ runner.temp }}/checked
+      run: |
+        set -euo pipefail
+        unpacked="${RUNNER_TEMP}/unpacked"
+        mkdir -p "${unpacked}" "${CHECKED_DIR}"
+        bash scripts/unpack-pack.sh "${BUILD_DIR}/pack.tar" "${unpacked}"
+        # the release files are written here, from the pinned sources; the build is only compared
+        bash scripts/check-pack.sh "${unpacked}" "${CHECKED_DIR}"
+        cp "${CHECKED_DIR}/install.meta.json" "${CHECKED_DIR}/provenance.json"
+        hashes="$(bash scripts/release-hashes.sh record "${CHECKED_DIR}")"
+        {
+          echo "hashes<<END_OF_HASHES"
+          echo "${hashes}"
+          echo "END_OF_HASHES"
+        } >> "${GITHUB_OUTPUT}"
     - name: Verify the artifact
       env:
         CHECKED_DIR: ${{ runner.temp }}/checked

@@ -44,6 +44,9 @@ jobs:
       - name: Run release script tests
         run: bash scripts/test-release-pack.sh
 
+      - name: Run pack check tests
+        run: bash scripts/test-check-pack.sh
+
       - name: Run scenario tests
         run: bash scripts/test-upstream-intake.sh
 

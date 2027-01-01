@@ -52,6 +52,13 @@ EOF
     # wide validated bracket so the dispatch path is reachable, with
     # explicit verified pins recorded for the three fixture versions
     cat > registry-wide.yaml <<'EOF'
+direct_tree:
+  - version: "7.11.0"
+    upstream_commit: "aaa1111111111111"
+  - version: "7.11.1"
+    upstream_commit: "bbb2222222222222"
+  - version: "7.11.2"
+    upstream_commit: "ccc3333333333333"
 validated:
   - min: 6.3.0
     max: 7.99.0
@@ -65,6 +72,13 @@ verified_pins:
 EOF
     # wide bracket, pins verified for 7.11.1 only
     cat > registry-partial.yaml <<'EOF'
+direct_tree:
+  - version: "7.11.0"
+    upstream_commit: "aaa1111111111111"
+  - version: "7.11.1"
+    upstream_commit: "bbb2222222222222"
+  - version: "7.11.2"
+    upstream_commit: "ccc3333333333333"
 validated:
   - min: 6.3.0
     max: 7.99.0
@@ -504,5 +518,30 @@ grep -qx 'exit=0' t28.out && grep -q '^issue create .*6\.11\.1 is outside' gh-ca
 verdict "T28 no 6.x build promised" $? gh-calls
 
 echo
+echo "=== T29: a version starts a build only from a commit the register pins ==="
+reset_fixtures
+cat > obs.json <<EOF
+{"7.11.1":{"sha":"bbb2222222222222","first_seen":"$(h 30)"},
+ "7.11.2":{"sha":"ccc3333333333333","first_seen":"$(h 30)"}}
+EOF
+cat > registry-nopin.yaml <<'EOF'
+validated:
+  - min: 6.3.0
+    max: 7.99.0
+verified_pins:
+  - version: "7.11.1"
+    pins: "cis=v0.3.2"
+  - version: "7.11.2"
+    pins: "cis=v0.3.2"
+direct_tree:
+  - version: "7.11.2"
+    upstream_commit: "0000000000000000"
+EOF
+run_intake REGISTRY_FILE="$DIR/registry-nopin.yaml" > t29.out 2>&1
+check_absent "T29 no pin, no build"          t29.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.1'
+check "T29 says the pin is missing"          t29.out '7\.11\.1: .*no pinned commit'
+check_absent "T29 another commit, no build"  t29.out 'dispatch release-pack\.yml: pack=bmad version=7\.11\.2'
+check "T29 says the commit differs"          t29.out '7\.11\.2: .*pinned commit'
+
 echo "=== RESULT: $PASS passed, $FAIL failed ==="
 exit $((FAIL > 0))
