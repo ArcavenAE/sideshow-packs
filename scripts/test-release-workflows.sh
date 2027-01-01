@@ -252,6 +252,9 @@ yq -o json '.' "$DIR/expected.yml" > "$DIR/expected.json" || { echo "FAIL: the w
 problems() { # workflow-dir
     local wd="$1" rp="$1/release-pack.yml" j f
     [[ -f "$wd/build-pack.yml" ]] && echo "build-pack.yml is still present"
+    for f in reattest-release.yml reattest-release.yaml; do
+        [[ -f "$wd/$f" ]] && echo "$f is still present"
+    done
     if [[ ! -f "$rp" ]]; then echo "release-pack.yml is missing"; return 0; fi
     j="$DIR/rp.json"
     yq -o json '.' "$rp" > "$j" || { echo "release-pack.yml is not readable YAML"; return 0; }
@@ -364,9 +367,7 @@ release-pack.yml sign id-token
 release-pack.yml publish contents
 upstream-intake.yml workflow actions
 upstream-intake.yml workflow contents
-upstream-intake.yml workflow issues
-reattest-release.yml workflow contents
-reattest-release.yml workflow id-token"
+upstream-intake.yml workflow issues"
     for f in "$wd"/*.yml "$wd"/*.yaml; do
         [[ -f "$f" ]] || continue
         yq -o json '.' "$f" | jq -r --arg f "$(basename "$f")" --arg allowed "$allowed" '
@@ -459,6 +460,8 @@ new_workflow new_job_writer '{"on": "push", "permissions": {}, "jobs": {"a": {"p
 new_workflow new_write_all '{"on": "push", "permissions": "write-all", "jobs": {"a": {"steps": []}}}' 'added.yml workflow: asks for write-all'
 new_workflow new_default_rights '{"on": "push", "jobs": {"a": {"steps": []}}}' 'added.yml a: no permissions are set'
 new_workflow new_yaml_signer '{"on": "push", "permissions": {"id-token": "write"}, "jobs": {"a": {"steps": []}}}' 'added.yaml workflow id-token' added.yaml
+new_workflow retired_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yml is still present' reattest-release.yml
+new_workflow retired_yaml_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yaml is still present' reattest-release.yaml
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
 planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
