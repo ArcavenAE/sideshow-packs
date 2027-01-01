@@ -454,7 +454,7 @@ unfetched "W11 an upper-case commit" "${DIR}/wupper.yaml" "not a full commit"
 wardrobe_register "${DIR}/wnothex.yaml" "$(printf 'g%.0s' {1..40})"
 unfetched "W12 forty characters that are not hex" "${DIR}/wnothex.yaml" "not a full commit"
 unfetched "W13 a register that cannot be read" "${DIR}/absent.yaml" "cannot read the register"
-for v in '*' '0.3.0"'; do
+for v in '*' '0.3.0"' '0.3.0+1'; do
     out="${DIR}/ck-wd-v-${pass}-${fail}"
     run_check wardrobe "$v" "${DIR}/good-wardrobe" "$out"
     refused "W14 version $v" "not a version"
