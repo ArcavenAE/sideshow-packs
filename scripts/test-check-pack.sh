@@ -278,6 +278,81 @@ check_eq "N4 vsdd-factory build with no pinned commit: exit code" 1 "${rc}"
 has "N4 message" "no pinned commit" "${log}"
 check_eq "N4 no archive" "" "$(ls "${DIR}/nobuild" 2>/dev/null | grep tar)"
 
+# a commit passed in has to be the pinned one
+log="$(VSDD_VERSION="${VSDD_V}" VSDD_SRC="$V" VSDD_REGISTER="${DIR}/vsdd.yaml" \
+    EXPECTED_UPSTREAM_SHA=0000000000000000000000000000000000000000 OUT_DIR="${DIR}/nobuild" \
+    bash "${SD}/build-vsdd-factory.sh" 2>&1)"
+rc=$?
+check_eq "N5 another commit passed in: exit code" 1 "${rc}"
+has "N5 message" "the register pins" "${log}"
+
+echo "=== I: the build's file is one archive with nothing after it ==="
+# tail_case <case> <name> <shell that changes $a, the build's archive>
+tail_case() {
+    local d="${DIR}/tail-$1" a
+    mkdir -p "$d"
+    cp "${DIR}/good-bmad/"* "$d/"
+    a="$d/bmad-7.3.0-arcaven.tar.gz"
+    eval "$3"
+    out="${DIR}/ck-tail-$1"
+    run_check bmad 7.3.0 "$d" "$out"
+    check_eq "$2: exit code" 1 "${rc}"
+    check_eq "$2: no archive written" "" "$(ls "${out}" 2>/dev/null)"
+}
+tail_case raw "I1 bytes after the gzip stream" 'printf "more" >> "$a"'
+tail_case stream "I2 bytes after the last entry" \
+    '{ gzip -dc "$a"; printf "more"; } > "$a.tar" && gzip -c "$a.tar" > "$a"'
+tail_case second "I3 a second archive" 'cp "$a" "$a.copy" && cat "$a.copy" >> "$a"'
+
+echo "=== J: the archive passed on is the one made by the check ==="
+mkdir -p "${DIR}/touched" "${DIR}/tree-touched"; cp "${DIR}/good-bmad/"* "${DIR}/touched/"
+tar -C "${DIR}/tree-touched" -xpzf "${DIR}/good-bmad/bmad-7.3.0-arcaven.tar.gz"
+touch -t 200001010000 "${DIR}/tree-touched/bmad-7.3.0/LICENSE"
+tar -C "${DIR}/tree-touched" -czf "${DIR}/touched/bmad-7.3.0-arcaven.tar.gz" bmad-7.3.0
+run_check bmad 7.3.0 "${DIR}/touched" "${DIR}/ck-touched"
+check_eq "J1 exit code" 0 "${rc}"
+sum() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1" 2>/dev/null; }
+passed="$(sum "${DIR}/ck-touched/bmad-7.3.0-arcaven.tar.gz")"
+check_eq "J2 the meta names the passed archive" "$(jq -r '.artifact.tarball_sha256' "${DIR}/ck-touched/install.meta.json" 2>/dev/null)" "${passed}"
+check_eq "J3 it is not the build's archive" different \
+    "$([[ "${passed}" != "$(sum "${DIR}/touched/bmad-7.3.0-arcaven.tar.gz")" ]] && echo different || echo same)"
+
+echo "=== K: a name from the build's archive cannot start a log line ==="
+altered newline "printf 'x\n' > \$'$S/a\\n[check-pack] forged'"
+check_eq "K1 exit code" 1 "${rc}"
+check_eq "K2 no line starts with the name's second half" "" "$(grep '^\[check-pack\] forged' <<<"${log}")"
+
+echo "=== L: the register names one full commit for a version ==="
+pin_case() { # name register-file needle
+    local d="${DIR}/pin-${pass}-${fail}"
+    mkdir -p "$d"
+    log="$(VSDD_VERSION="${VSDD_V}" VSDD_SRC="$V" VSDD_REGISTER="$2" OUT_DIR="$d" \
+        bash "${SD}/build-vsdd-factory.sh" 2>&1)"
+    rc=$?
+    check_eq "$1: exit code" 1 "${rc}"
+    has "$1: message" "$3" "${log}"
+    check_eq "$1: no clone" "" "$(grep 'tag commit' <<<"${log}")"
+}
+yq '.validated += [.validated[0]]' "${DIR}/vsdd.yaml" > "${DIR}/vtwice.yaml"
+pin_case "L1 two brackets for one version" "${DIR}/vtwice.yaml" "more than one"
+yq '.validated[0].upstream_commit = "abc1234"' "${DIR}/vsdd.yaml" > "${DIR}/vshort.yaml"
+pin_case "L2 a short commit" "${DIR}/vshort.yaml" "not a full commit"
+bmad_pin_case() { # name register-file needle
+    local d="${DIR}/bpin-${pass}-${fail}"
+    mkdir -p "$d"
+    log="$(BMAD_VERSION=7.3.0 BMAD_SRC="$B" TEA_SRC="$T" BMAD_REGISTER="$2" OUT_DIR="$d" \
+        bash "${SD}/build-bmad-skills.sh" 2>&1)"
+    rc=$?
+    check_eq "$1: exit code" 1 "${rc}"
+    has "$1: message" "$3" "${log}"
+}
+yq '.direct_tree += [.direct_tree[0]]' "${DIR}/bmad.yaml" > "${DIR}/btwice.yaml"
+bmad_pin_case "L3 two bmad lines for one version" "${DIR}/btwice.yaml" "more than one"
+yq '.direct_tree[0].upstream_commit = "abc1234"' "${DIR}/bmad.yaml" > "${DIR}/bshort.yaml"
+bmad_pin_case "L4 a short bmad commit" "${DIR}/bshort.yaml" "not a full commit"
+yq '.direct_tree[0].external[0].upstream_commit = "abc1234"' "${DIR}/bmad.yaml" > "${DIR}/tshort.yaml"
+bmad_pin_case "L5 a short external commit" "${DIR}/tshort.yaml" "not a full commit"
+
 echo
 echo "passed=$pass failed=$fail"
 [[ "$fail" == 0 ]]
