@@ -242,10 +242,30 @@ publish:
 YML
 yq -o json '.' "$DIR/expected.yml" > "$DIR/expected.json" || { echo "FAIL: the written list is not readable"; exit 1; }
 
+# build-pack.yml is a placeholder at the retired workflow's path. It has to stay,
+# and stay empty of effect.
+cat > "$DIR/placeholder.yml" <<'YML'
+name: Build pack (retired)
+on:
+  push:
+    branches: [retired-placeholder]
+permissions: {}
+jobs:
+  retired:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
+YML
+
 # Each line printed is one problem; no output means the files pass.
 problems() { # workflow-dir
     local wd="$1" rp="$1/release-pack.yml" j f
-    [[ -f "$wd/build-pack.yml" ]] && echo "build-pack.yml is still present"
+    if [[ ! -f "$wd/build-pack.yml" ]]; then
+        echo "build-pack.yml placeholder is missing"
+    elif [[ "$(yq -o json '.' "$wd/build-pack.yml" | jq -S -c .)" != "$(yq -o json '.' "$DIR/placeholder.yml" | jq -S -c .)" ]]; then
+        echo "build-pack.yml is not the empty placeholder"
+    fi
     for f in reattest-release.yml reattest-release.yaml; do
         [[ -f "$wd/$f" ]] && echo "$f is still present"
     done
@@ -461,6 +481,17 @@ new_workflow new_yaml_signer '{"on": "push", "permissions": {"id-token": "write"
 new_workflow retired_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yml is still present' reattest-release.yml
 new_workflow retired_yaml_name '{"on": "workflow_dispatch", "permissions": {}, "jobs": {}}' 'reattest-release.yaml is still present' reattest-release.yaml
 planted plain_tar '(.jobs.test.steps[] | select(.name == "Unpack the archive")).run = "tar -C t -xzf a"' 'test: unpacks with tar directly'
+planted placeholder_trigger '.on.push.tags = ["x-v*"]' 'build-pack.yml is not the empty placeholder' build-pack.yml
+planted placeholder_rights '.permissions.contents = "write"' 'build-pack.yml is not the empty placeholder' build-pack.yml
+planted placeholder_runs 'del(.jobs.retired.if)' 'build-pack.yml is not the empty placeholder' build-pack.yml
+planted placeholder_hand_start '.on.workflow_dispatch = {}' 'build-pack.yml is not the empty placeholder' build-pack.yml
+mkdir -p "$DIR/no_placeholder"
+cp "$ROOT"/.github/workflows/release-pack.yml "$DIR/no_placeholder/"
+if grep -qF 'build-pack.yml placeholder is missing' <<<"$(problems "$DIR/no_placeholder")"; then
+    ok "W2 no_placeholder"
+else
+    bad "W2 no_placeholder not reported"
+fi
 planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
 echo "=== W3: every job's guard refuses any ref but main ==="

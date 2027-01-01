@@ -9,6 +9,7 @@ on:
       - 'scripts/**'
       - '.github/workflows/upstream-intake.yml'
       - '.github/workflows/release-pack.yml'
+      - '.github/workflows/build-pack.yml'
       - '.github/workflows/intake-tests.yml'
       - 'registry/bmad-pack-support.yaml'
       - 'docs/**'
