@@ -18,8 +18,8 @@ already uses.
 This is a packaging re-issue of the 6.12.4 composition. The base releases stay
 immutable (see docs/release-url-format.md). It also carries the `render_skill.py` patch from `bmad-v6.12.4-r2` (equal duplicate config keys, sideshow-packs#65), unchanged.
 
-**Artifact.** `bmad-6.12.4-r3-arcaven.tar.gz`, FILL-size bytes, sha256
-`FILL-digest`.
+**Artifact.** `bmad-6.12.4-r3-arcaven.tar.gz`, 5438754 bytes, sha256
+`7b73b2bb22f736152e42119cb8c77252a78c65b09720aebcc6d888c8b5735465`.
 
 ## The patch
 
@@ -45,6 +45,19 @@ The step is a no-op once upstream ships prefixed names, and is removed then.
 
 - **Run `sideshow commands sync` after install**, so the old `wds-*`,
   `memory` and `sync` bindings are withdrawn and the prefixed ones bound.
+- **On a host that already has 6.12.4** (the base or r2), move the old store
+  version aside before installing. This release uses the same store version,
+  and installing over it with `--force` keeps the old files, so the next sync
+  binds the old names again.
+
+  ```sh
+  S="${SIDESHOW_HOME:-$HOME/.local/share/sideshow}"
+  chmod u+w "$S/packs/bmad/6.12.4"
+  mkdir -p "$S/stale"
+  mv "$S/packs/bmad/6.12.4" "$S/stale/bmad-6.12.4-$(date -u +%Y%m%dT%H%M%SZ)"
+  sideshow install bmad --from <extracted r3 pack dir>
+  sideshow commands sync
+  ```
 - **A `_bmad-custom/` override keyed by an old wds skill name** needs renaming
   to the new name.
 - **Commands already synced by wds** (`~/.claude/commands/saga.md` and the
