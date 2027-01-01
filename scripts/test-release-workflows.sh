@@ -263,7 +263,10 @@ problems() { # workflow-dir
     local wd="$1" rp="$1/release-pack.yml" j f
     if [[ ! -f "$wd/build-pack.yml" ]]; then
         echo "build-pack.yml placeholder is missing"
-    elif [[ "$(yq -o json '.' "$wd/build-pack.yml" | jq -S -c .)" != "$(yq -o json '.' "$DIR/placeholder.yml" | jq -S -c .)" ]]; then
+    elif ! j="$(yq -o json '.' "$wd/build-pack.yml")"; then
+        # yq can print a good first document and then fail on the rest
+        echo "build-pack.yml is not readable YAML"
+    elif [[ "$(jq -S -c . <<<"$j")" != "$(yq -o json '.' "$DIR/placeholder.yml" | jq -S -c .)" ]]; then
         echo "build-pack.yml is not the empty placeholder"
     fi
     [[ -f "$wd/build-pack.yaml" ]] && echo "build-pack.yaml is present"

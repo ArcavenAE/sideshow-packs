@@ -1,5 +1,6 @@
-# Placeholder at the path of the retired build workflow. It does nothing.
-# scripts/test-release-workflows.sh expects it to stay as written.
+# Placeholder at the path of the retired build workflow. Its only job is always
+# skipped. scripts/test-release-workflows.sh expects its content, comments
+# aside, to stay the same.
 name: Build pack (retired)
 on:
   push:
