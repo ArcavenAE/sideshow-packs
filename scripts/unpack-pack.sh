@@ -6,13 +6,10 @@
 # <dir>: only plain files and folders inside <dir>, up to a count, and nothing
 # but zeros after the last one. The same parser lists and unpacks.
 #
-# The unpack step applies a pack-specific rule: entries treated as directories
-# must have zero resolved size and a zero size field in their own header. It
-# checks entries before creating or extracting files in the destination; a
-# temporary decompressed stream is written first. The rule is stricter than the
-# tar format's treatment of directory size metadata. A directory is an entry of
-# the directory type, or of the old empty type whose name, as the archive gave
-# it, ends in "/".
+# The unpack step checks the archive before creating entries in the target
+# folder. Its supported forms exclude directory entries with a nonzero raw or
+# resolved size, entries with the old empty type flag, and entries with size
+# supplied by pax metadata. Other type, path and stream checks still apply.
 #
 # The size limit covers the whole stream (headers, metadata, data and padding).
 # It leaves room above the largest packs measured (about 2,400 entries, about
@@ -62,30 +59,18 @@ def unpacked(source, stream):
 
 
 class Entry(tarfile.TarInfo):
-    """Keeps the name as the archive gave it, before tarfile drops a trailing "/".
-
-    The header, a GNU long name and a pax record can each name an entry; the one
-    tarfile applies last wins here too.
-    """
-
-    given = ""
-
-    def __setattr__(self, key, value):
-        super().__setattr__(key, value)
-        if key == "name":
-            self.given = value
+    """Refuses a pax record that gives a size, before tarfile converts it."""
 
     def _apply_pax_info(self, pax_headers, encoding, errors):
+        if any(key in pax_headers for key in ("size", "GNU.sparse.size", "GNU.sparse.realsize")):
+            die("size given by a pax record: %r" % self.name)
         super()._apply_pax_info(pax_headers, encoding, errors)
-        for key, value in pax_headers.items():
-            if key in ("path", "GNU.sparse.name"):
-                self.given = value
 
 
-def header_size(stream, member):
-    """The size in the entry's own header, which a pax record can override."""
+def header(stream, member):
+    """The entry's own header block, as written."""
     stream.seek(member.offset_data - tarfile.BLOCKSIZE)
-    return tarfile.nti(stream.read(tarfile.BLOCKSIZE)[124:136])
+    return stream.read(tarfile.BLOCKSIZE)
 
 
 def listed(tar, stream):
@@ -94,12 +79,14 @@ def listed(tar, stream):
     for member in tar:
         if not (member.isreg() or member.isdir()) or member.issparse():
             die("not a plain file or folder: %r" % member.name)
+        head = header(stream, member)
+        if head[156:157] == tarfile.AREGTYPE:
+            die("old entry type: %r" % member.name)
         if member.name.startswith("/") or ".." in member.name.split("/"):
             die("entry outside the target: %r" % member.name)
-        if member.isdir() or (member.type == tarfile.AREGTYPE and member.given.endswith("/")):
-            if member.size or header_size(stream, member):
+        if member.isdir():
+            if member.size or tarfile.nti(head[124:136]):
                 die("folder entry with a size: %r" % member.name)
-            member.type = tarfile.DIRTYPE
             member.name = member.name.rstrip("/")
         members.append(member)
         if len(members) > max_entries:
