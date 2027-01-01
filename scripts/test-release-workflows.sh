@@ -494,6 +494,16 @@ if grep -qF 'build-pack.yml placeholder is missing' <<<"$(problems "$DIR/no_plac
 else
     bad "W2 no_placeholder not reported"
 fi
+d="$DIR/placeholder_broken_line"
+mkdir -p "$d"
+cp "$ROOT"/.github/workflows/* "$d/"
+printf '%s\n' '--- [' >> "$d/build-pack.yml"
+out="$(problems "$d" 2>/dev/null)"
+if grep -qF 'build-pack.yml is not readable YAML' <<<"$out"; then
+    ok "W2 placeholder_broken_line"
+else
+    bad "W2 placeholder_broken_line not reported" "$out"
+fi
 planted rules_break '.jobs.build.steps = "x"' 'release-pack.yml: the rules could not be evaluated'
 
 echo "=== W3: every job's guard refuses any ref but main ==="
