@@ -252,6 +252,7 @@ yq -o json '.' "$DIR/expected.yml" > "$DIR/expected.json" || { echo "FAIL: the w
 problems() { # workflow-dir
     local wd="$1" rp="$1/release-pack.yml" j f
     [[ -f "$wd/build-pack.yml" ]] && echo "build-pack.yml is still present"
+    [[ -f "$wd/reattest-release.yml" ]] && echo "reattest-release.yml is still present"
     if [[ ! -f "$rp" ]]; then echo "release-pack.yml is missing"; return 0; fi
     j="$DIR/rp.json"
     yq -o json '.' "$rp" > "$j" || { echo "release-pack.yml is not readable YAML"; return 0; }
@@ -364,9 +365,7 @@ release-pack.yml sign id-token
 release-pack.yml publish contents
 upstream-intake.yml workflow actions
 upstream-intake.yml workflow contents
-upstream-intake.yml workflow issues
-reattest-release.yml workflow contents
-reattest-release.yml workflow id-token"
+upstream-intake.yml workflow issues"
     for f in "$wd"/*.yml "$wd"/*.yaml; do
         [[ -f "$f" ]] || continue
         yq -o json '.' "$f" | jq -r --arg f "$(basename "$f")" --arg allowed "$allowed" '
