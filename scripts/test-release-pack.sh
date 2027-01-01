@@ -103,47 +103,112 @@ H="$(hashes "$DIR/r8")"
 mv "$DIR/r8/exec-manifest.txt" "$DIR/r8.gone"
 refuses_dir "R8 missing file" 'missing: exec-manifest.txt' "$DIR/r8"
 
-echo "=== R13: bmad at exactly 7.3.0 is signed, and nothing else new ==="
-bmad_fixture() { # dir archive-name
+echo "=== R13: vsdd-factory 1.0.0-rc.25 is signed only when it matches the published archive ==="
+VV=1.0.0-rc.25
+VA="vsdd-factory-${VV}-arcaven.tar.gz"
+
+# make_tar <out> <change> [mtime]: a small archive, with one change made to it
+make_tar() {
+    python3 -I - "$1" "$2" "${3:-0}" "vsdd-factory-${VV}" <<'PY'
+import io, sys, tarfile
+out, change, mtime, top = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+entries = {"": ("d", 0o755, b""), "/a.md": ("f", 0o644, b"a\n"), "/run.sh": ("f", 0o755, b"run\n")}
+if change == "byte": entries["/a.md"] = ("f", 0o644, b"b\n")
+if change == "extra": entries["/extra.md"] = ("f", 0o644, b"x\n")
+if change == "missing": del entries["/a.md"]
+if change == "mode": entries["/run.sh"] = ("f", 0o644, b"run\n")
+if change == "type": entries["/a.md"] = ("d", 0o644, b"")
+if change == "renamed": entries["/b.md"] = entries.pop("/a.md")
+with tarfile.open(out, "w:gz") as tar:
+    def add(name, kind, mode, data):
+        m = tarfile.TarInfo(name)
+        m.mode, m.mtime = mode, mtime
+        if kind == "d": m.type = tarfile.DIRTYPE
+        elif kind == "l": m.type, m.linkname = tarfile.SYMTYPE, "a.md"
+        else: m.size = len(data)
+        tar.addfile(m, io.BytesIO(data) if kind == "f" else None)
+    for name, (kind, mode, data) in entries.items():
+        add(top + name, kind, mode, data)
+    if change == "twice": add(top + "/a.md", "f", 0o644, b"a\n")
+    if change == "link": add(top + "/l", "l", 0o777, b"")
+PY
+}
+sum_of() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+
+# vsdd_dir <dir> <archive-name> <change>: a checked folder
+vsdd_dir() {
     fixture "$1"
     mv "$1/testpack-0.0.1-arcaven.tar.gz" "$1/$2"
+    make_tar "$1/$2" "$3" 1000
 }
-bmad_fixture "$DIR/r13" bmad-7.3.0-arcaven.tar.gz
+make_tar "$DIR/published.tar.gz" none 0
+SUM="$(sum_of "$DIR/published.tar.gz")"
+# vsdd <dir> <extra env assignments>: sign as vsdd-factory rc.25 against the published archive
+vsdd() {
+    local d="$1"
+    shift
+    sign "$d" "$DIR/r13.out" PACK=vsdd-factory VERSION="$VV" PUBLISHED="$DIR/published.tar.gz" PUBLISHED_SHA256="$SUM" "$@"
+}
+
+vsdd_dir "$DIR/r13" "$VA" none
 H="$(hashes "$DIR/r13")"
-if sign "$DIR/r13" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]] \
-    && grep -q 'attest-blob .*bmad-7\.3\.0-arcaven\.tar\.gz\.attest\.v2\.bundle' "$DIR/cosign-calls"; then
-    ok "R13 bmad 7.3.0 signed"
-else bad "R13 bmad 7.3.0" "$DIR/r13.out"; fi
-# refuses13 <name> <pattern> <env assignments>: the archive is a good bmad 7.3.0
-refuses13() {
-    local name="$1" pattern="$2"
-    shift 2
-    if ! sign "$DIR/r13" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 "$@" && grep -q "$pattern" "$DIR/r13.out" && signed_nothing; then
-        ok "R13 $name"
+if vsdd "$DIR/r13" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]] \
+    && grep -q "attest-blob .*vsdd-factory-1\.0\.0-rc\.25-arcaven\.tar\.gz\.attest\.v2\.bundle" "$DIR/cosign-calls"; then
+    ok "R13 the same content, packed at another time, is signed"
+else bad "R13 rc.25 signed" "$DIR/r13.out"; fi
+
+# refused13 <name> <pattern> <dir> <env assignments>
+refused13() {
+    local name="$1" pattern="$2" d="$3"
+    shift 3
+    if ! vsdd "$d" "$@" && grep -q "$pattern" "$DIR/r13.out" && signed_nothing; then ok "R13 $name"
     else bad "R13 $name" "$DIR/r13.out"; fi
 }
-for v in 7.3.1 7.3 7.3.0-r2 7.3.00 07.3.0 v7.3.0 6.12.4 ' 7.3.0' '7.3.0 ' '7.3.*' '?.3.0' $'7.3.0\n7.3.1' $'7.3.0\r' ''; do
-    refuses13 "version $(printf '%q' "$v") refused" 'signed for now' VERSION="$v"
+
+for change in byte extra missing mode type renamed; do
+    vsdd_dir "$DIR/r13-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r13-$change")"
+    refused13 "content differs: $change" 'does not match the published' "$DIR/r13-$change"
 done
-for p in 'bmad ' BMAD 'b*' '' vsdd-factory wardrobe; do
-    refuses13 "pack $(printf '%q' "$p") at 7.3.0 refused" 'signed for now' PACK="$p"
+for change in twice link; do
+    vsdd_dir "$DIR/r13-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r13-$change")"
+    refused13 "checked archive holds: $change" 'cannot compare' "$DIR/r13-$change"
 done
-refuses13 "a run started by the intake is refused" 'by hand' ACTOR='github-actions[bot]'
-refuses13 "the testpack input with a bmad archive is refused" 'not .*archive' PACK=testpack
-n=0
-for a in bmad-7.3.1-arcaven.tar.gz bmad-7.3.0x-arcaven.tar.gz xbmad-7.3.0-arcaven.tar.gz bmad-7.3.0-r2-arcaven.tar.gz; do
-    n=$((n + 1))
-    bmad_fixture "$DIR/r13-$n" "$a"
-    H="$(hashes "$DIR/r13-$n")"
-    if ! sign "$DIR/r13-$n" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 && grep -q 'not .*archive' "$DIR/r13.out" && signed_nothing; then
-        ok "R13 archive $a refused"
-    else bad "R13 archive $a" "$DIR/r13.out"; fi
+
+H="$(hashes "$DIR/r13")"
+refused13 "no published archive named" 'published archive' "$DIR/r13" PUBLISHED=
+refused13 "a published archive that is not there" 'published archive' "$DIR/r13" PUBLISHED="$DIR/none.tar.gz"
+refused13 "no published hash" 'published archive' "$DIR/r13" PUBLISHED_SHA256=
+refused13 "another published hash" 'published archive' "$DIR/r13" PUBLISHED_SHA256="$(printf '%064d' 0)"
+: > "$DIR/empty.tar.gz"
+refused13 "an empty published archive" 'cannot compare' "$DIR/r13" PUBLISHED="$DIR/empty.tar.gz" PUBLISHED_SHA256="$(sum_of "$DIR/empty.tar.gz")"
+head -c 60 "$DIR/published.tar.gz" > "$DIR/short.tar.gz"
+refused13 "a published archive cut short" 'cannot compare' "$DIR/r13" PUBLISHED="$DIR/short.tar.gz" PUBLISHED_SHA256="$(sum_of "$DIR/short.tar.gz")"
+
+for v in 1.0.0-rc.24 1.0.0-rc.26 1.0.0-rc.250 1.0.0 v1.0.0-rc.25 ' 1.0.0-rc.25' '1.0.0-rc.25 ' '1.0.0-rc.2?' '1.0.0-rc.*' $'1.0.0-rc.25\n1' $'1.0.0-rc.25\r' ''; do
+    refused13 "version $(printf '%q' "$v") refused" 'signed for now' "$DIR/r13" VERSION="$v"
 done
-bmad_fixture "$DIR/r13-two" bmad-7.3.0-arcaven.tar.gz
+for p in bmad wardrobe 'vsdd-factory ' VSDD-FACTORY 'v*' ''; do
+    refused13 "pack $(printf '%q' "$p") refused" 'signed for now' "$DIR/r13" PACK="$p"
+done
+refused13 "a run started by the intake is refused" 'by hand' "$DIR/r13" ACTOR='github-actions[bot]'
+refused13 "the testpack input with this archive is refused" 'not .*archive' "$DIR/r13" PACK=testpack
+
+fixture "$DIR/r13-bmad"
+mv "$DIR/r13-bmad/testpack-0.0.1-arcaven.tar.gz" "$DIR/r13-bmad/bmad-7.3.0-arcaven.tar.gz"
+H="$(hashes "$DIR/r13-bmad")"
+refused13 "bmad 7.3.0 stays refused" 'signed for now' "$DIR/r13-bmad" PACK=bmad VERSION=7.3.0
+
+for a in vsdd-factory-1.0.0-rc.24-arcaven.tar.gz "x$VA" vsdd-factory-1.0.0-rc.25x-arcaven.tar.gz; do
+    vsdd_dir "$DIR/r13-$a" "$a" none
+    H="$(hashes "$DIR/r13-$a")"
+    refused13 "archive $a refused" 'not .*archive' "$DIR/r13-$a"
+done
+vsdd_dir "$DIR/r13-two" "$VA" none
 H="$(hashes "$DIR/r13-two")"
 echo second > "$DIR/r13-two/testpack-0.0.1-arcaven.tar.gz"
-if ! sign "$DIR/r13-two" "$DIR/r13.out" PACK=bmad VERSION=7.3.0 && signed_nothing; then
-    ok "R13 a second archive refused"
+if ! vsdd "$DIR/r13-two" && signed_nothing; then ok "R13 a second archive refused"
 else bad "R13 a second archive" "$DIR/r13.out"; fi
 
 echo "=== R5: publish refuses every pack ==="

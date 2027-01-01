@@ -182,6 +182,13 @@ sign:
           https://github.com/sigstore/cosign/releases/download/v3.1.2/cosign-linux-amd64
         echo "f7622ed3cf22e55e1ae6377c080979ff77a22da9981c11df222a2e444991e7cf  ${RUNNER_TEMP}/bin/cosign" | sha256sum -c
         chmod +x "${RUNNER_TEMP}/bin/cosign"
+    - name: Download the published archive
+      if: inputs.pack == 'vsdd-factory'
+      run: |
+        set -euo pipefail
+        wget -qO "${RUNNER_TEMP}/published.tar.gz" \
+          https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/vsdd-factory-1.0.0-rc.25-arcaven.tar.gz
+        echo "6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1  ${RUNNER_TEMP}/published.tar.gz" | sha256sum -c
     - name: Sign
       id: sign
       env:
@@ -192,6 +199,8 @@ sign:
         PACK_HASHES: ${{ needs.check.outputs.hashes }}
         COSIGN: ${{ runner.temp }}/bin/cosign
         PACK_DIR: ${{ runner.temp }}/checked
+        PUBLISHED: ${{ runner.temp }}/published.tar.gz
+        PUBLISHED_SHA256: 6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1
       run: bash scripts/sign-pack.sh "${PACK_DIR}"
     - name: Attest provenance (GitHub native)
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
