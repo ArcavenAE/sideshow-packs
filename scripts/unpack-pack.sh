@@ -3,8 +3,8 @@
 #
 # The .tar or .tar.gz is first unpacked to one stream, counting every byte. Every
 # entry is then listed and checked before anything is written: only plain files
-# and folders inside <dir>, up to a count, and nothing but zeros after the last
-# one. The same parser lists and unpacks.
+# and folders inside <dir>, no folder entry with a size, up to a count, and
+# nothing but zeros after the last one. The same parser lists and unpacks.
 #
 # The size limit covers the whole stream (headers, metadata, data and padding).
 # It leaves room above the largest packs measured (about 2,400 entries, about
@@ -53,7 +53,13 @@ def unpacked(source, stream):
     return size
 
 
-def listed(tar):
+def header_size(stream, member):
+    """The size in the entry's own header, which a pax record can override."""
+    stream.seek(member.offset_data - tarfile.BLOCKSIZE)
+    return tarfile.nti(stream.read(tarfile.BLOCKSIZE)[124:136])
+
+
+def listed(tar, stream):
     """Every entry, each one checked."""
     members = []
     for member in tar:
@@ -61,6 +67,8 @@ def listed(tar):
             die("not a plain file or folder: %r" % member.name)
         if member.name.startswith("/") or ".." in member.name.split("/"):
             die("entry outside the target: %r" % member.name)
+        if member.isdir() and (member.size or header_size(stream, member)):
+            die("folder entry with a size: %r" % member.name)
         members.append(member)
         if len(members) > max_entries:
             die("too many entries (limit %d)" % max_entries)
@@ -74,7 +82,7 @@ try:
     with opener(archive, "rb") as source, tempfile.TemporaryFile() as stream:
         size = unpacked(source, stream)
         with tarfile.open(fileobj=stream, mode="r:") as tar:
-            members = listed(tar)
+            members = listed(tar, stream)
             # the parser stops quietly at a header it cannot read, so look at what it left
             end = tar.offset
             if end > size:
