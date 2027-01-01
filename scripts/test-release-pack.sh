@@ -146,11 +146,26 @@ refused "R6f another version than asked for" "$DIR/other" "asked for 9.9.9" EXPE
 variant linked && repack "$DIR/linked" 'ln -s hello.sh extra'
 refused "R6g a link inside the tarball" "$DIR/linked" "not a plain file"
 variant unlisted && set_meta "$DIR/unlisted" '.pack.name = "bmad" | .acquisition.method = "direct-tree"'
-refused "R6h direct-tree at a version the register does not list" "$DIR/unlisted" "composition"
+refused "R6h direct-tree at a version the register does not list" "$DIR/unlisted" "composition drift"
 variant noblock && set_meta "$DIR/noblock" '.pack.name = "bmad"'
 refused "R6i no composition and not direct-tree" "$DIR/noblock" "composition drift"
 variant drift && set_meta "$DIR/drift" '.pack.name = "bmad" | .acquisition.method = "direct-tree" | .composition.modules_from_manifest = [{"name": "core", "source": "bundled"}]'
 refused "R6j direct-tree with a differing composition" "$DIR/drift" "composition drift"
+# in a pack root, write file-manifest.csv for the files there and copy it to $1
+remanifest() {
+    local f h
+    find . -type f ! -name file-manifest.csv | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r f; do
+        h="$(shasum -a 256 "$f" | awk '{print $1}')"
+        printf '%s,%s,%s\n' "$h" "$(wc -c < "$f" | tr -d ' ')" "$f"
+    done > file-manifest.csv
+    cp file-manifest.csv "$1/file-manifest.csv"
+}
+variant named && repack "$DIR/named" 'yq -i ".name = \"bmad\"" pack.yaml && remanifest "$DIR/named"'
+refused "R6l pack.yaml names another pack" "$DIR/named" "pack.yaml names bmad" EXPECT_PACK=testpack
+variant sep && repack "$DIR/sep" 'printf x > "$(printf "a\342\200\250b.txt")" && remanifest "$DIR/sep"'
+if bash "$SD/verify-artifact.sh" "$DIR/sep" > "$DIR/sepv.out" 2>&1; then
+    ok "R6m a file name holding U+2028 verifies"
+else bad "R6m a file name holding U+2028 was refused" "$DIR/sepv.out"; fi
 if grep -q 'no composition recorded' "$DIR/r6v.out"; then ok "R6k says no composition was recorded"
 else bad "R6k claims a check over no modules" "$DIR/r6v.out"; fi
 
