@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # unpack-pack.sh <archive> <dir>: unpack a build's tar or tar.gz into <dir>.
 #
-# The .tar or .tar.gz is first unpacked to one stream, counting every byte. Every
-# entry is then listed and checked before anything is written: only plain files
-# and folders inside <dir>, no folder entry with a size, up to a count, and
-# nothing but zeros after the last one. The same parser lists and unpacks.
+# The .tar or .tar.gz is first unpacked to one temporary stream, counting every
+# byte. Every entry is then listed and checked before anything is created in
+# <dir>: only plain files and folders inside <dir>, up to a count, and nothing
+# but zeros after the last one. The same parser lists and unpacks.
+#
+# The unpack step applies a pack-specific rule: entries treated as directories
+# must have zero resolved size and a zero size field in their own header. It
+# checks entries before creating or extracting files in the destination; a
+# temporary decompressed stream is written first. The rule is stricter than the
+# tar format's treatment of directory size metadata. A directory is an entry of
+# the directory type, or of the old empty type whose name, as the archive gave
+# it, ends in "/".
 #
 # The size limit covers the whole stream (headers, metadata, data and padding).
 # It leaves room above the largest packs measured (about 2,400 entries, about
@@ -53,6 +61,27 @@ def unpacked(source, stream):
     return size
 
 
+class Entry(tarfile.TarInfo):
+    """Keeps the name as the archive gave it, before tarfile drops a trailing "/".
+
+    The header, a GNU long name and a pax record can each name an entry; the one
+    tarfile applies last wins here too.
+    """
+
+    given = ""
+
+    def __setattr__(self, key, value):
+        super().__setattr__(key, value)
+        if key == "name":
+            self.given = value
+
+    def _apply_pax_info(self, pax_headers, encoding, errors):
+        super()._apply_pax_info(pax_headers, encoding, errors)
+        for key, value in pax_headers.items():
+            if key in ("path", "GNU.sparse.name"):
+                self.given = value
+
+
 def header_size(stream, member):
     """The size in the entry's own header, which a pax record can override."""
     stream.seek(member.offset_data - tarfile.BLOCKSIZE)
@@ -67,8 +96,11 @@ def listed(tar, stream):
             die("not a plain file or folder: %r" % member.name)
         if member.name.startswith("/") or ".." in member.name.split("/"):
             die("entry outside the target: %r" % member.name)
-        if member.isdir() and (member.size or header_size(stream, member)):
-            die("folder entry with a size: %r" % member.name)
+        if member.isdir() or (member.type == tarfile.AREGTYPE and member.given.endswith("/")):
+            if member.size or header_size(stream, member):
+                die("folder entry with a size: %r" % member.name)
+            member.type = tarfile.DIRTYPE
+            member.name = member.name.rstrip("/")
         members.append(member)
         if len(members) > max_entries:
             die("too many entries (limit %d)" % max_entries)
@@ -81,7 +113,7 @@ try:
         opener = gzip.open if probe.read(2) == b"\x1f\x8b" else open
     with opener(archive, "rb") as source, tempfile.TemporaryFile() as stream:
         size = unpacked(source, stream)
-        with tarfile.open(fileobj=stream, mode="r:") as tar:
+        with tarfile.open(fileobj=stream, mode="r:", tarinfo=Entry) as tar:
             members = listed(tar, stream)
             # the parser stops quietly at a header it cannot read, so look at what it left
             end = tar.offset
