@@ -40,7 +40,12 @@ echo "== ${PACK} ${VERSION}${REVISION:+ ${REVISION}}"
 
 # ---- 1. composition, against the register that declares it ----------------
 REG="$(dirname "$0")/../registry/${PACK}-pack-support.yaml"
-if [[ -f "${REG}" ]]; then
+# A direct-tree capture has no installer manifest to compare with the register.
+METHOD="$(yq -r '.acquisition.method // ""' "${META}")"
+HAS_COMPOSITION="$(yq -r 'has("composition")' "${META}")"
+if [[ "${METHOD}" == "direct-tree" && "${HAS_COMPOSITION}" == "false" ]]; then
+    note "skip" "direct-tree build records no composition"
+elif [[ -f "${REG}" ]]; then
     DECLARED="$(yq -r '.default_modules // ""' "${REG}")"
     if [[ -n "${DECLARED}" ]]; then
         # core is always present and never listed in default_modules.
