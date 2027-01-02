@@ -3,8 +3,9 @@
 #
 # Only the test pack and vsdd-factory 1.0.0-rc.25, from a run started by hand,
 # are signed for now. The hashes are compared again here, before anything is
-# signed. vsdd-factory must also hold the same content as the published archive;
-# compare-published.py names the two extra files it may hold.
+# signed. vsdd-factory must also pass unpack-pack.sh and hold the same content as
+# the published archive; compare-published.py names the two extra files it may
+# hold.
 #
 # Environment: PACK, VERSION, EVENT, ACTOR, PACK_HASHES, COSIGN (default:
 # cosign). For vsdd-factory: PUBLISHED, PUBLISHED_EXEC, PUBLISHED_MANIFEST (files)
@@ -35,6 +36,12 @@ if [[ "${PACK}" == "vsdd-factory" ]]; then
     [[ -f "${PUBLISHED_EXEC:-}" && -n "${PUBLISHED_EXEC_SHA256:-}" \
         && -f "${PUBLISHED_MANIFEST:-}" && -n "${PUBLISHED_MANIFEST_SHA256:-}" ]] \
         || die "vsdd-factory needs each published companion and its hash"
+    # The comparison reads entries only, so the unpack step first checks the
+    # form of the archive that is about to be signed.
+    scratch="$(mktemp -d)"
+    trap 'rm -rf "${scratch}"' EXIT
+    bash "$(dirname "${BASH_SOURCE[0]}")/unpack-pack.sh" "${ARCHIVE}" "${scratch}/unpacked" \
+        || die "the unpack step refuses the archive"
     python3 -I "$(dirname "${BASH_SOURCE[0]}")/compare-published.py" \
         "${PUBLISHED}" "${PUBLISHED_SHA256}" "${ARCHIVE}" "${PACK}-${VERSION}" \
         "${PUBLISHED_EXEC}" "${PUBLISHED_EXEC_SHA256}" \
