@@ -281,6 +281,15 @@ jobs:
           PACK_DIR: ${{ runner.temp }}/checked
         run: bash scripts/release-hashes.sh verify "${PACK_DIR}"
 
+      - name: Install yq
+        run: |
+          mkdir -p "${RUNNER_TEMP}/bin"
+          wget -qO "${RUNNER_TEMP}/bin/yq" \
+            https://github.com/mikefarah/yq/releases/download/v4.53.2/yq_linux_amd64
+          echo "d56bf5c6819e8e696340c312bd70f849dc1678a7cda9c2ad63eebd906371d56b  ${RUNNER_TEMP}/bin/yq" | sha256sum -c
+          chmod +x "${RUNNER_TEMP}/bin/yq"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
       - name: Install cosign
         run: |
           mkdir -p "${RUNNER_TEMP}/bin"
