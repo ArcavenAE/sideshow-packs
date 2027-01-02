@@ -152,7 +152,7 @@ manifests = {
 if change in manifests or change == "both":
     mode = 0o755 if change == "man-mode" else 0o644
     entries["/file-manifest.csv"] = ("f", mode, manifests["man" if change == "both" else change])
-if change == "both": entries[name] = ("f", 0o644, listed)
+if change == "both" or change.startswith("man-"): entries[name] = ("f", 0o644, listed)
 with tarfile.open(out, "w:gz") as tar:
     def add(name, kind, mode, data):
         m = tarfile.TarInfo(name)
@@ -276,13 +276,16 @@ for change in exec-changed exec-short exec-empty exec-mode exec-folder exec-nest
 done
 
 echo "=== R15: file-manifest.csv may be extra only as the published one plus the exec-manifest.txt row ==="
-for change in man both; do
-    vsdd_dir "$DIR/r15-$change" "$VA" "$change"
-    H="$(hashes "$DIR/r15-$change")"
-    if vsdd "$DIR/r15-$change" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
-        ok "R15 signed: $change"
-    else bad "R15 signed: $change" "$DIR/r13.out"; fi
-done
+vsdd_dir "$DIR/r15-both" "$VA" both
+H="$(hashes "$DIR/r15-both")"
+if vsdd "$DIR/r15-both" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+    ok "R15 signed: both"
+else bad "R15 signed: both" "$DIR/r13.out"; fi
+# a manifest that lists exec-manifest.txt needs that file in the archive
+vsdd_dir "$DIR/r15-man" "$VA" man
+H="$(hashes "$DIR/r15-man")"
+refused13 "stops: the manifest without exec-manifest.txt" 'does not match the published' "$DIR/r15-man"
+H="$(hashes "$DIR/r15-both")"
 refused13 "no published manifest named" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST=
 refused13 "a published manifest that is not there" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST="$DIR/none.csv"
 refused13 "no manifest hash" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST_SHA256=
