@@ -20,14 +20,20 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; [[ -f "${2:-}" ]] && sed 's/^/    /
 printf '#!/bin/sh\necho "$*" >> "%s/cosign-calls"\n' "$DIR" > "$DIR/cosign"
 chmod 755 "$DIR/cosign"
 
+# meta <dir> <file> <pack> <version> [commit]: the metadata fields signing reads;
+# JSON is also YAML, so one form serves both files
+meta() {
+    printf '{"pack": {"name": "%s", "version": "%s"}, "upstream": {"commit_sha": "%s"}}\n' \
+        "$3" "$4" "${5:-}" > "$1/$2"
+}
 fixture() { # dir: the five files a checked pack holds
     mkdir -p "$1"
     echo archive > "$1/testpack-0.0.1-arcaven.tar.gz"
-    echo provenance > "$1/provenance.json"
+    meta "$1" provenance.json testpack 0.0.1
     echo manifest > "$1/file-manifest.csv"
     echo exec > "$1/exec-manifest.txt"
     echo meta > "$1/install.meta.json"
-    echo metayaml > "$1/install.meta.yaml"
+    meta "$1" install.meta.yaml testpack 0.0.1
 }
 hashes() { bash "$SD/release-hashes.sh" record "$1" 2>"$DIR/record.err"; }
 
@@ -35,7 +41,7 @@ sign() { # dir output-file, extra env assignments
     local d="$1" out="$2"
     shift 2
     : > "$DIR/cosign-calls"
-    env PACK=testpack EVENT=workflow_dispatch ACTOR=a-person COSIGN="$DIR/cosign" PACK_HASHES="$H" "$@" \
+    env PACK=testpack VERSION=0.0.1 EVENT=workflow_dispatch ACTOR=a-person COSIGN="$DIR/cosign" PACK_HASHES="$H" "$@" \
         bash "$SD/sign-pack.sh" "$d" > "$out" 2>&1
 }
 signed_nothing() { [[ ! -s "$DIR/cosign-calls" ]]; }
@@ -80,9 +86,9 @@ refuses() { # name pattern, env assignments
         ok "R4 $name"
     else bad "R4 $name" "$DIR/r4.out"; fi
 }
-refuses "bmad refused" 'only testpack' PACK=bmad
-refuses "vsdd-factory refused" 'only testpack' PACK=vsdd-factory
-refuses "wardrobe refused" 'only testpack' PACK=wardrobe
+refuses "bmad refused" 'signed for now' PACK=bmad
+refuses "vsdd-factory refused" 'signed for now' PACK=vsdd-factory
+refuses "wardrobe refused" 'signed for now' PACK=wardrobe
 refuses "a run started by the intake is refused" 'by hand' ACTOR='github-actions[bot]'
 refuses "an unnamed actor is refused" 'by hand' ACTOR=
 refuses "another event is refused" 'by hand' EVENT=schedule
@@ -95,13 +101,322 @@ echo "=== R7: the archive must be a testpack, whatever the pack input says ==="
 fixture "$DIR/r7"
 mv "$DIR/r7/testpack-0.0.1-arcaven.tar.gz" "$DIR/r7/bmad-7.3.0-arcaven.tar.gz"
 H="$(hashes "$DIR/r7")"
-refuses_dir "R7 another pack's archive" 'not a testpack archive' "$DIR/r7"
+refuses_dir "R7 another pack's archive" 'not .*archive' "$DIR/r7"
 
 echo "=== R8: a listed file that is gone is refused ==="
 fixture "$DIR/r8"
 H="$(hashes "$DIR/r8")"
 mv "$DIR/r8/exec-manifest.txt" "$DIR/r8.gone"
 refuses_dir "R8 missing file" 'missing: exec-manifest.txt' "$DIR/r8"
+
+echo "=== R13: vsdd-factory 1.0.0-rc.25 is signed only when it matches the published archive ==="
+VV=1.0.0-rc.25
+VA="vsdd-factory-${VV}-arcaven.tar.gz"
+
+# make_tar <out> <change> [mtime]: a small archive, with one change made to it
+make_tar() {
+    python3 -I - "$1" "$2" "${3:-0}" "vsdd-factory-${VV}" <<'PY'
+import hashlib, io, sys, tarfile
+out, change, mtime, top = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+entries = {"": ("d", 0o755, b""), "/a.md": ("f", 0o644, b"a\n"), "/run.sh": ("f", 0o755, b"run\n")}
+if change == "byte": entries["/a.md"] = ("f", 0o644, b"b\n")
+if change == "extra": entries["/extra.md"] = ("f", 0o644, b"x\n")
+if change == "missing": del entries["/a.md"]
+if change == "mode": entries["/run.sh"] = ("f", 0o644, b"run\n")
+if change == "type": entries["/a.md"] = ("d", 0o644, b"")
+if change == "renamed": entries["/b.md"] = entries.pop("/a.md")
+# a file the published archive lacks, beside its published companion
+name, listed = "/exec-manifest.txt", b"755 run.sh\n"
+if change.startswith("exec"): entries[name] = ("f", 0o644, listed)
+if change == "exec-changed": entries[name] = ("f", 0o644, b"755 other.sh\n")
+if change == "exec-short": entries[name] = ("f", 0o644, listed[:-1])
+if change == "exec-empty": entries[name] = ("f", 0o644, b"")
+if change == "exec-mode": entries[name] = ("f", 0o755, listed)
+if change == "exec-folder": entries[name] = ("d", 0o644, b"")
+if change == "exec-nested": entries["/sub" + name] = entries.pop(name)
+if change == "exec-third": entries["/third.md"] = ("f", 0o644, b"x\n")
+if change == "exec-byte": entries["/a.md"] = ("f", 0o644, b"b\n")
+if change == "exec-missing": del entries["/a.md"]
+# the published file manifest, plus the one row for exec-manifest.txt
+def row(path, data): return b"%s,%d,%s\n" % (hashlib.sha256(data).hexdigest().encode(), len(data), path)
+first, added, last = row(b"a.md", b"a\n"), row(b"exec-manifest.txt", listed), row(b"run.sh", b"run\n")
+manifests = {
+    "man": first + added + last,
+    "man-two-rows": first + added + last + row(b"z.md", b"z\n"),
+    "man-row-changed": row(b"a.md", b"b\n") + added + last,
+    "man-row-removed": added + last,
+    "man-no-row": first + last,
+    "man-added-hash": first + row(b"exec-manifest.txt", b"755 oth.sh\n") + last,
+    "man-added-size": first + added.replace(b",%d," % len(listed), b",999,") + last,
+    "man-added-path": first + added.replace(b"exec-manifest.txt", b"other.txt") + last,
+    "man-order": first + last + added,
+    "man-twice": first + added + added + last,
+    "man-short": (first + added + last)[:-1],
+    "man-empty": b"",
+    "man-mode": first + added + last,
+}
+if change in manifests or change == "both":
+    mode = 0o755 if change == "man-mode" else 0o644
+    entries["/file-manifest.csv"] = ("f", mode, manifests["man" if change == "both" else change])
+if change == "both" or change.startswith("man-"): entries[name] = ("f", 0o644, listed)
+with tarfile.open(out, "w:gz") as tar:
+    def add(name, kind, mode, data):
+        m = tarfile.TarInfo(name)
+        m.mode, m.mtime = mode, mtime
+        if kind == "d": m.type = tarfile.DIRTYPE
+        elif kind == "l": m.type, m.linkname = tarfile.SYMTYPE, "a.md"
+        else: m.size = len(data)
+        tar.addfile(m, io.BytesIO(data) if kind == "f" else None)
+    for name, (kind, mode, data) in entries.items():
+        add(top + name, kind, mode, data)
+    if change == "twice": add(top + "/a.md", "f", 0o644, b"a\n")
+    if change == "link": add(top + "/l", "l", 0o777, b"")
+PY
+}
+sum_of() { python3 -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; }
+
+# vsdd_dir <dir> <archive-name> <change>: a checked folder
+vsdd_dir() {
+    fixture "$1"
+    mv "$1/testpack-0.0.1-arcaven.tar.gz" "$1/$2"
+    make_tar "$1/$2" "$3" 1000
+    meta "$1" provenance.json vsdd-factory "$VV" "$PIN"
+    meta "$1" install.meta.yaml vsdd-factory "$VV" "$PIN"
+}
+PIN="$(printf '%040d' 1)"
+# register <out> <commit>...: one entry for the version per commit
+register() {
+    local out="$1" c
+    shift
+    echo 'validated:' > "$out"
+    for c in "$@"; do printf '  - {min: %s, max: %s, upstream_commit: "%s"}\n' "$VV" "$VV" "$c" >> "$out"; done
+}
+register "$DIR/register.yaml" "$PIN"
+make_tar "$DIR/published.tar.gz" none 0
+SUM="$(sum_of "$DIR/published.tar.gz")"
+printf '755 run.sh\n' > "$DIR/pub-exec.txt"
+EXEC_SUM="$(sum_of "$DIR/pub-exec.txt")"
+printf 'a\n' > "$DIR/m-a"
+printf 'run\n' > "$DIR/m-run"
+printf '%s,2,a.md\n%s,4,run.sh\n' "$(sum_of "$DIR/m-a")" "$(sum_of "$DIR/m-run")" > "$DIR/pub-manifest.csv"
+MAN_SUM="$(sum_of "$DIR/pub-manifest.csv")"
+# vsdd <dir> <extra env assignments>: sign as vsdd-factory rc.25 against the published archive
+vsdd() {
+    local d="$1"
+    shift
+    sign "$d" "$DIR/r13.out" PACK=vsdd-factory VERSION="$VV" PUBLISHED="$DIR/published.tar.gz" PUBLISHED_SHA256="$SUM" \
+        PUBLISHED_EXEC="$DIR/pub-exec.txt" PUBLISHED_EXEC_SHA256="$EXEC_SUM" \
+        PUBLISHED_MANIFEST="$DIR/pub-manifest.csv" PUBLISHED_MANIFEST_SHA256="$MAN_SUM" \
+        VSDD_REGISTER="$DIR/register.yaml" "$@"
+}
+
+vsdd_dir "$DIR/r13" "$VA" none
+H="$(hashes "$DIR/r13")"
+if vsdd "$DIR/r13" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]] \
+    && grep -q "attest-blob .*vsdd-factory-1\.0\.0-rc\.25-arcaven\.tar\.gz\.attest\.v2\.bundle" "$DIR/cosign-calls"; then
+    ok "R13 the same content, packed at another time, is signed"
+else bad "R13 rc.25 signed" "$DIR/r13.out"; fi
+
+# refused13 <name> <pattern> <dir> <env assignments>
+refused13() {
+    local name="$1" pattern="$2" d="$3"
+    shift 3
+    if ! vsdd "$d" "$@" && grep -q "$pattern" "$DIR/r13.out" && signed_nothing; then ok "R13 $name"
+    else bad "R13 $name" "$DIR/r13.out"; fi
+}
+
+for change in byte extra missing mode type renamed; do
+    vsdd_dir "$DIR/r13-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r13-$change")"
+    refused13 "content differs: $change" 'does not match the published' "$DIR/r13-$change"
+done
+for change in twice:'cannot compare' link:'not a plain file or folder'; do
+    why="${change#*:}" change="${change%%:*}"
+    vsdd_dir "$DIR/r13-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r13-$change")"
+    refused13 "checked archive holds: $change" "$why" "$DIR/r13-$change"
+done
+
+H="$(hashes "$DIR/r13")"
+refused13 "no published archive named" 'published archive' "$DIR/r13" PUBLISHED=
+refused13 "a published archive that is not there" 'published archive' "$DIR/r13" PUBLISHED="$DIR/none.tar.gz"
+refused13 "no published hash" 'published archive' "$DIR/r13" PUBLISHED_SHA256=
+refused13 "another published hash" 'published archive' "$DIR/r13" PUBLISHED_SHA256="$(printf '%064d' 0)"
+: > "$DIR/empty.tar.gz"
+refused13 "an empty published archive" 'cannot compare' "$DIR/r13" PUBLISHED="$DIR/empty.tar.gz" PUBLISHED_SHA256="$(sum_of "$DIR/empty.tar.gz")"
+head -c 60 "$DIR/published.tar.gz" > "$DIR/short.tar.gz"
+refused13 "a published archive cut short" 'cannot compare' "$DIR/r13" PUBLISHED="$DIR/short.tar.gz" PUBLISHED_SHA256="$(sum_of "$DIR/short.tar.gz")"
+
+for v in 1.0.0-rc.24 1.0.0-rc.26 1.0.0-rc.250 1.0.0 v1.0.0-rc.25 ' 1.0.0-rc.25' '1.0.0-rc.25 ' '1.0.0-rc.2?' '1.0.0-rc.*' $'1.0.0-rc.25\n1' $'1.0.0-rc.25\r' ''; do
+    refused13 "version $(printf '%q' "$v") refused" 'signed for now' "$DIR/r13" VERSION="$v"
+done
+for p in bmad wardrobe 'vsdd-factory ' VSDD-FACTORY 'v*' ''; do
+    refused13 "pack $(printf '%q' "$p") refused" 'signed for now' "$DIR/r13" PACK="$p"
+done
+refused13 "a run started by the intake is refused" 'by hand' "$DIR/r13" ACTOR='github-actions[bot]'
+refused13 "the testpack input with this archive is refused" 'not .*archive' "$DIR/r13" PACK=testpack
+
+fixture "$DIR/r13-bmad"
+mv "$DIR/r13-bmad/testpack-0.0.1-arcaven.tar.gz" "$DIR/r13-bmad/bmad-7.3.0-arcaven.tar.gz"
+H="$(hashes "$DIR/r13-bmad")"
+refused13 "bmad 7.3.0 stays refused" 'signed for now' "$DIR/r13-bmad" PACK=bmad VERSION=7.3.0
+
+for a in vsdd-factory-1.0.0-rc.24-arcaven.tar.gz "x$VA" vsdd-factory-1.0.0-rc.25x-arcaven.tar.gz; do
+    vsdd_dir "$DIR/r13-$a" "$a" none
+    H="$(hashes "$DIR/r13-$a")"
+    refused13 "archive $a refused" 'not .*archive' "$DIR/r13-$a"
+done
+vsdd_dir "$DIR/r13-two" "$VA" none
+H="$(hashes "$DIR/r13-two")"
+echo second > "$DIR/r13-two/testpack-0.0.1-arcaven.tar.gz"
+if ! vsdd "$DIR/r13-two" && signed_nothing; then ok "R13 a second archive refused"
+else bad "R13 a second archive" "$DIR/r13.out"; fi
+
+echo "=== R14: rc.25 may hold one extra file only while it equals its published companion ==="
+vsdd_dir "$DIR/r14" "$VA" exec
+H="$(hashes "$DIR/r14")"
+if vsdd "$DIR/r14" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+    ok "R14 an extra exec-manifest.txt equal to the published companion is signed"
+else bad "R14 equal companion signed" "$DIR/r13.out"; fi
+refused13 "no published companion named" 'published companion' "$DIR/r14" PUBLISHED_EXEC=
+refused13 "a published companion that is not there" 'published companion' "$DIR/r14" PUBLISHED_EXEC="$DIR/none.txt"
+refused13 "no companion hash" 'published companion' "$DIR/r14" PUBLISHED_EXEC_SHA256=
+refused13 "another companion hash" 'published companion' "$DIR/r14" PUBLISHED_EXEC_SHA256="$(printf '%064d' 0)"
+# the run's own copy, offered as the published one, does not pass the pin
+printf '755 other.sh\n' > "$DIR/own-exec.txt"
+vsdd_dir "$DIR/r14-own" "$VA" exec-changed
+H="$(hashes "$DIR/r14-own")"
+refused13 "the run's own copy offered as the companion" 'published companion' "$DIR/r14-own" PUBLISHED_EXEC="$DIR/own-exec.txt"
+for change in exec-changed exec-short exec-empty exec-mode exec-folder exec-nested exec-third exec-byte exec-missing; do
+    vsdd_dir "$DIR/r14-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r14-$change")"
+    refused13 "stops: $change" 'does not match the published' "$DIR/r14-$change"
+done
+
+echo "=== R15: file-manifest.csv may be extra only as the published one plus the exec-manifest.txt row ==="
+vsdd_dir "$DIR/r15-both" "$VA" both
+H="$(hashes "$DIR/r15-both")"
+if vsdd "$DIR/r15-both" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+    ok "R15 signed: both"
+else bad "R15 signed: both" "$DIR/r13.out"; fi
+# a manifest that lists exec-manifest.txt needs that file in the archive
+vsdd_dir "$DIR/r15-man" "$VA" man
+H="$(hashes "$DIR/r15-man")"
+refused13 "stops: the manifest without exec-manifest.txt" 'does not match the published' "$DIR/r15-man"
+H="$(hashes "$DIR/r15-both")"
+refused13 "no published manifest named" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST=
+refused13 "a published manifest that is not there" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST="$DIR/none.csv"
+refused13 "no manifest hash" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST_SHA256=
+refused13 "another manifest hash" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST_SHA256="$(printf '%064d' 0)"
+for change in man-two-rows man-row-changed man-row-removed man-no-row man-added-hash man-added-size \
+    man-added-path man-order man-twice man-short man-empty man-mode; do
+    vsdd_dir "$DIR/r15-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r15-$change")"
+    refused13 "stops: $change" 'does not match the published' "$DIR/r15-$change"
+done
+
+echo "=== R16: the archive to be signed must also pass the unpack step ==="
+# reshape <archive> <form>: rewrite the tar stream; the listed content stays the same
+reshape() {
+    python3 -I - "$1" "$2" <<'PY'
+import gzip, sys, tarfile
+path, form = sys.argv[1], sys.argv[2]
+with open(path, "rb") as f:
+    data = bytearray(gzip.decompress(f.read()))
+with tarfile.open(path, "r:gz") as tar:
+    members = tar.getmembers()
+    end = tar.offset
+
+def block(name, type_, size):
+    m = tarfile.TarInfo(name)
+    m.type, m.size, m.mode = type_, size, 0o644
+    return m.tobuf(tarfile.USTAR_FORMAT)
+
+def padded(body):
+    return body + b"\0" * (-len(body) % 512)
+
+more = block("more", tarfile.REGTYPE, 1) + padded(b"x") + b"\0" * 1024
+tail = b""
+if form == "after-header":
+    unreadable = bytearray(block("unreadable", tarfile.REGTYPE, 0))
+    unreadable[148:154] = b"000000"
+    data[end:] = bytes(unreadable) + more
+elif form == "second-member":
+    tail = gzip.compress(more)
+elif form == "folder-size":
+    at = next(m for m in members if m.isdir()).offset
+    head = data[at:at + 512]
+    head[124:136] = b"%011o\0" % 512
+    head[148:156] = b" " * 8
+    head[148:156] = b"%06o\0 " % sum(head)
+    data[at:at + 512] = head
+elif form == "pax-size":
+    file = next(m for m in members if m.isreg())
+    rest = b" size=%d\n" % file.size
+    n = len(rest) + len(str(len(rest)))
+    body = b"%d%s" % (len(rest) + len(str(n)), rest)
+    data[file.offset:file.offset] = block("pax", tarfile.XHDTYPE, len(body)) + padded(body)
+with open(path, "wb") as f:
+    f.write(gzip.compress(bytes(data)) + tail)
+PY
+}
+for case in "after-header:after the last entry" "second-member:after the last entry" \
+    "folder-size:folder entry with a size" "pax-size:size given by a pax record"; do
+    form="${case%%:*}"
+    d="$DIR/r16-$form"
+    vsdd_dir "$d" "$VA" none
+    reshape "$d/$VA" "$form"
+    H="$(hashes "$d")"
+    if ! vsdd "$d" && grep -q "^\[unpack-pack\] .*${case#*:}" "$DIR/r13.out" && signed_nothing; then
+        ok "R16 $form refused, nothing signed"
+    else bad "R16 $form is not refused as: ${case#*:}" "$DIR/r13.out"; fi
+done
+
+echo "=== R17: the signed metadata names this pack, this version and the pinned commit ==="
+OTHER="$(printf '%040d' 2)"
+for f in provenance.json install.meta.yaml; do
+    n=0
+    for case in "bmad $VV $PIN:does not name" "vsdd-factory 1.0.0-rc.24 $PIN:does not name" \
+        "vsdd-factory $VV $OTHER:pinned commit" "vsdd-factory $VV:pinned commit"; do
+        n=$((n + 1))
+        d="$DIR/r17-$f-$n"
+        vsdd_dir "$d" "$VA" none
+        read -r pack version commit <<<"${case%%:*}"
+        meta "$d" "$f" "$pack" "$version" "$commit"
+        H="$(hashes "$d")"
+        if ! vsdd "$d" && grep -q "^\[sign-pack\] $f .*${case#*:}" "$DIR/r13.out" && signed_nothing; then
+            ok "R17 $f naming '${case%%:*}' refused"
+        else bad "R17 $f naming '${case%%:*}' is not refused" "$DIR/r13.out"; fi
+    done
+    for case in "bmad 0.0.1" "testpack 0.0.2"; do
+        n=$((n + 1))
+        d="$DIR/r17-$f-$n"
+        fixture "$d"
+        read -r pack version <<<"$case"
+        meta "$d" "$f" "$pack" "$version"
+        H="$(hashes "$d")"
+        if ! sign "$d" "$DIR/r17.out" && grep -q "^\[sign-pack\] $f .*does not name" "$DIR/r17.out" && signed_nothing; then
+            ok "R17 testpack: $f naming '$case' refused"
+        else bad "R17 testpack: $f naming '$case' is not refused" "$DIR/r17.out"; fi
+    done
+done
+vsdd_dir "$DIR/r17-pin" "$VA" none
+H="$(hashes "$DIR/r17-pin")"
+register "$DIR/register-none.yaml"
+register "$DIR/register-two.yaml" "$PIN" "$PIN"
+register "$DIR/register-short.yaml" abc1234
+for r in none two short; do
+    refused13 "a register with $r pinned commit is refused" 'no one pinned commit' "$DIR/r17-pin" \
+        VSDD_REGISTER="$DIR/register-$r.yaml"
+done
+# the committed register, with its rc.25 commit written out here
+for f in provenance.json install.meta.yaml; do
+    meta "$DIR/r17-pin" "$f" vsdd-factory "$VV" 51023185658350afaacaa931a175103d915d14ba
+done
+H="$(hashes "$DIR/r17-pin")"
+if vsdd "$DIR/r17-pin" VSDD_REGISTER= && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+    ok "R17 the committed register's rc.25 commit is signed"
+else bad "R17 the committed register's commit" "$DIR/r13.out"; fi
 
 echo "=== R5: publish refuses every pack ==="
 fixture "$DIR/r5"

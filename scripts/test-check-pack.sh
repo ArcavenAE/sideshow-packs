@@ -214,6 +214,29 @@ check_eq "A2 bmad accepted pack holds the hand-written list" "${want}" \
 check_eq "A3 the written meta records the pinned commit" "$(git -C "$B" rev-parse HEAD)" \
     "$(jq -r '.upstream.commit_sha' "${DIR}/ck-bmad/install.meta.json" 2>/dev/null)"
 
+# signed_status <out-dir>: the signing status in both forms of the written meta
+signed_status() {
+    printf '%s %s' "$(jq -r '.signing.status' "$1/install.meta.json" 2>/dev/null)" \
+        "$(yq -r '.signing.status' "$1/install.meta.yaml" 2>/dev/null)"
+}
+says='see-signature-bundle see-signature-bundle'
+check_eq "A4 the written meta points at the signature bundle" "$says" "$(signed_status "${DIR}/ck-bmad")"
+n=0
+for damage in 'not json {' '{"signing": "signed"}' '{"signing": {"status": "signed"}}' ''; do
+    n=$((n + 1))
+    d="${DIR}/meta-$n"; mkdir -p "$d"; cp "${DIR}/good-bmad/"* "$d/"
+    printf '%s\n' "$damage" > "$d/install.meta.json"
+    printf '%s\n' "$damage" > "$d/install.meta.yaml"
+    run_check bmad 7.3.0 "$d" "${DIR}/ck-meta-$n"
+    check_eq "A5.$n damaged build meta: accepted" 0 "${rc}"
+    check_eq "A5.$n damaged build meta: not carried over" "$says" "$(signed_status "${DIR}/ck-meta-$n")"
+done
+
+mkdir -p "${DIR}/good-testpack"
+VERSION=0.0.1 OUT_DIR="${DIR}/good-testpack" bash "${SD}/build-testpack.sh" > /dev/null 2>&1
+run_check testpack 0.0.1 "${DIR}/good-testpack" "${DIR}/ck-testpack"
+check_eq "A6 testpack: the written meta points at the signature bundle" "$says" "$(signed_status "${DIR}/ck-testpack")"
+
 echo "=== B: an unaltered vsdd-factory pack is accepted ==="
 run_check vsdd-factory "${VSDD_V}" "${DIR}/good-vsdd" "${DIR}/ck-vsdd"
 check_eq "B1 vsdd accepted" 0 "${rc}"
@@ -237,6 +260,7 @@ want='644 .claude-plugin/plugin.json {"name":"vsdd-factory","version":"1.0.0-rc.
 644 skills/s/SKILL.md skill'
 check_eq "B2 vsdd accepted pack holds the hand-written list" "${want}" \
     "$(listing "${DIR}/ck-vsdd/vsdd-factory-${VSDD_V}-arcaven.tar.gz" 2>/dev/null)"
+check_eq "B3 the written meta points at the signature bundle" "$says" "$(signed_status "${DIR}/ck-vsdd")"
 
 # --- nine altered builds ---------------------------------------------------
 # altered <case> <shell run inside the unpacked pack folder>: sets out, rc, log
@@ -422,6 +446,7 @@ check_eq "W2 wardrobe accepted pack holds the hand-written list" "${want}" \
     "$(listing "${out}/wardrobe-${WD_V}-arcaven.tar.gz" 2>/dev/null)"
 check_eq "W3 the written meta records the pinned commit" "$(git -C "$WD" rev-parse HEAD)" \
     "$(jq -r '.upstream.commit_sha' "${out}/install.meta.json" 2>/dev/null)"
+check_eq "W3 the written meta points at the signature bundle" "$says" "$(signed_status "${out}")"
 
 # wd_refused <name> <register> <needle>: refused, and nothing from the source ran
 wd_refused() {

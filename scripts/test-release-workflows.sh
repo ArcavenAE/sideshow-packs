@@ -175,6 +175,14 @@ sign:
         PACK_HASHES: ${{ needs.check.outputs.hashes }}
         PACK_DIR: ${{ runner.temp }}/checked
       run: bash scripts/release-hashes.sh verify "${PACK_DIR}"
+    - name: Install yq
+      run: |
+        mkdir -p "${RUNNER_TEMP}/bin"
+        wget -qO "${RUNNER_TEMP}/bin/yq" \
+          https://github.com/mikefarah/yq/releases/download/v4.53.2/yq_linux_amd64
+        echo "d56bf5c6819e8e696340c312bd70f849dc1678a7cda9c2ad63eebd906371d56b  ${RUNNER_TEMP}/bin/yq" | sha256sum -c
+        chmod +x "${RUNNER_TEMP}/bin/yq"
+        echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
     - name: Install cosign
       run: |
         mkdir -p "${RUNNER_TEMP}/bin"
@@ -182,15 +190,35 @@ sign:
           https://github.com/sigstore/cosign/releases/download/v3.1.2/cosign-linux-amd64
         echo "f7622ed3cf22e55e1ae6377c080979ff77a22da9981c11df222a2e444991e7cf  ${RUNNER_TEMP}/bin/cosign" | sha256sum -c
         chmod +x "${RUNNER_TEMP}/bin/cosign"
+    - name: Download the published archive
+      if: inputs.pack == 'vsdd-factory'
+      run: |
+        set -euo pipefail
+        wget -qO "${RUNNER_TEMP}/published.tar.gz" \
+          https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/vsdd-factory-1.0.0-rc.25-arcaven.tar.gz
+        echo "6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1  ${RUNNER_TEMP}/published.tar.gz" | sha256sum -c
+        wget -qO "${RUNNER_TEMP}/published-exec-manifest.txt" \
+          https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/exec-manifest.txt
+        echo "2ba973bed5359fa8f597c2a39a18c03bbf57762ecc16d3d345d6044325c670b2  ${RUNNER_TEMP}/published-exec-manifest.txt" | sha256sum -c
+        wget -qO "${RUNNER_TEMP}/published-file-manifest.csv" \
+          https://github.com/ArcavenAE/sideshow-packs/releases/download/vsdd-factory-v1.0.0-rc.25/file-manifest.csv
+        echo "e0ec70a15ebf74f409ef0b468b59bc400804157224383a62f526c8421c94325c  ${RUNNER_TEMP}/published-file-manifest.csv" | sha256sum -c
     - name: Sign
       id: sign
       env:
         PACK: ${{ inputs.pack }}
+        VERSION: ${{ inputs.version }}
         EVENT: ${{ github.event_name }}
         ACTOR: ${{ github.actor }}
         PACK_HASHES: ${{ needs.check.outputs.hashes }}
         COSIGN: ${{ runner.temp }}/bin/cosign
         PACK_DIR: ${{ runner.temp }}/checked
+        PUBLISHED: ${{ runner.temp }}/published.tar.gz
+        PUBLISHED_SHA256: 6d38a905222bcf9de3b0fe74acd4fc29fbaca6d954f18c6ab3db27387831cee1
+        PUBLISHED_EXEC: ${{ runner.temp }}/published-exec-manifest.txt
+        PUBLISHED_EXEC_SHA256: 2ba973bed5359fa8f597c2a39a18c03bbf57762ecc16d3d345d6044325c670b2
+        PUBLISHED_MANIFEST: ${{ runner.temp }}/published-file-manifest.csv
+        PUBLISHED_MANIFEST_SHA256: e0ec70a15ebf74f409ef0b468b59bc400804157224383a62f526c8421c94325c
       run: bash scripts/sign-pack.sh "${PACK_DIR}"
     - name: Attest provenance (GitHub native)
       uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
@@ -202,6 +230,7 @@ sign:
         name: signed
         path: ${{ runner.temp }}/checked
         if-no-files-found: error
+        retention-days: 1
 publish:
   needs: [check, sign]
   if: inputs.publish

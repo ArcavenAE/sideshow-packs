@@ -7,7 +7,7 @@
 # in build-bmad.sh.
 #
 # release-pack.yml runs this in its build job. Nothing it builds is signed or
-# published yet: signing is limited to the test pack and publishing is not open
+# published yet: signing refuses bmad and publishing is not open
 # (aae-orc-hbghh).
 #
 # Emits:
