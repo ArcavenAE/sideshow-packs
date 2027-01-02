@@ -110,7 +110,7 @@ VA="vsdd-factory-${VV}-arcaven.tar.gz"
 # make_tar <out> <change> [mtime]: a small archive, with one change made to it
 make_tar() {
     python3 -I - "$1" "$2" "${3:-0}" "vsdd-factory-${VV}" <<'PY'
-import io, sys, tarfile
+import hashlib, io, sys, tarfile
 out, change, mtime, top = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 entries = {"": ("d", 0o755, b""), "/a.md": ("f", 0o644, b"a\n"), "/run.sh": ("f", 0o755, b"run\n")}
 if change == "byte": entries["/a.md"] = ("f", 0o644, b"b\n")
@@ -131,6 +131,28 @@ if change == "exec-nested": entries["/sub" + name] = entries.pop(name)
 if change == "exec-third": entries["/third.md"] = ("f", 0o644, b"x\n")
 if change == "exec-byte": entries["/a.md"] = ("f", 0o644, b"b\n")
 if change == "exec-missing": del entries["/a.md"]
+# the published file manifest, plus the one row for exec-manifest.txt
+def row(path, data): return b"%s,%d,%s\n" % (hashlib.sha256(data).hexdigest().encode(), len(data), path)
+first, added, last = row(b"a.md", b"a\n"), row(b"exec-manifest.txt", listed), row(b"run.sh", b"run\n")
+manifests = {
+    "man": first + added + last,
+    "man-two-rows": first + added + last + row(b"z.md", b"z\n"),
+    "man-row-changed": row(b"a.md", b"b\n") + added + last,
+    "man-row-removed": added + last,
+    "man-no-row": first + last,
+    "man-added-hash": first + row(b"exec-manifest.txt", b"755 oth.sh\n") + last,
+    "man-added-size": first + added.replace(b",%d," % len(listed), b",999,") + last,
+    "man-added-path": first + added.replace(b"exec-manifest.txt", b"other.txt") + last,
+    "man-order": first + last + added,
+    "man-twice": first + added + added + last,
+    "man-short": (first + added + last)[:-1],
+    "man-empty": b"",
+    "man-mode": first + added + last,
+}
+if change in manifests or change == "both":
+    mode = 0o755 if change == "man-mode" else 0o644
+    entries["/file-manifest.csv"] = ("f", mode, manifests["man" if change == "both" else change])
+if change == "both": entries[name] = ("f", 0o644, listed)
 with tarfile.open(out, "w:gz") as tar:
     def add(name, kind, mode, data):
         m = tarfile.TarInfo(name)
@@ -157,12 +179,17 @@ make_tar "$DIR/published.tar.gz" none 0
 SUM="$(sum_of "$DIR/published.tar.gz")"
 printf '755 run.sh\n' > "$DIR/pub-exec.txt"
 EXEC_SUM="$(sum_of "$DIR/pub-exec.txt")"
+printf 'a\n' > "$DIR/m-a"
+printf 'run\n' > "$DIR/m-run"
+printf '%s,2,a.md\n%s,4,run.sh\n' "$(sum_of "$DIR/m-a")" "$(sum_of "$DIR/m-run")" > "$DIR/pub-manifest.csv"
+MAN_SUM="$(sum_of "$DIR/pub-manifest.csv")"
 # vsdd <dir> <extra env assignments>: sign as vsdd-factory rc.25 against the published archive
 vsdd() {
     local d="$1"
     shift
     sign "$d" "$DIR/r13.out" PACK=vsdd-factory VERSION="$VV" PUBLISHED="$DIR/published.tar.gz" PUBLISHED_SHA256="$SUM" \
-        PUBLISHED_EXEC="$DIR/pub-exec.txt" PUBLISHED_EXEC_SHA256="$EXEC_SUM" "$@"
+        PUBLISHED_EXEC="$DIR/pub-exec.txt" PUBLISHED_EXEC_SHA256="$EXEC_SUM" \
+        PUBLISHED_MANIFEST="$DIR/pub-manifest.csv" PUBLISHED_MANIFEST_SHA256="$MAN_SUM" "$@"
 }
 
 vsdd_dir "$DIR/r13" "$VA" none
@@ -245,6 +272,25 @@ for change in exec-changed exec-short exec-empty exec-mode exec-folder exec-nest
     vsdd_dir "$DIR/r14-$change" "$VA" "$change"
     H="$(hashes "$DIR/r14-$change")"
     refused13 "stops: $change" 'does not match the published' "$DIR/r14-$change"
+done
+
+echo "=== R15: file-manifest.csv may be extra only as the published one plus the exec-manifest.txt row ==="
+for change in man both; do
+    vsdd_dir "$DIR/r15-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r15-$change")"
+    if vsdd "$DIR/r15-$change" && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+        ok "R15 signed: $change"
+    else bad "R15 signed: $change" "$DIR/r13.out"; fi
+done
+refused13 "no published manifest named" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST=
+refused13 "a published manifest that is not there" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST="$DIR/none.csv"
+refused13 "no manifest hash" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST_SHA256=
+refused13 "another manifest hash" 'published companion' "$DIR/r15-both" PUBLISHED_MANIFEST_SHA256="$(printf '%064d' 0)"
+for change in man-two-rows man-row-changed man-row-removed man-no-row man-added-hash man-added-size \
+    man-added-path man-order man-twice man-short man-empty man-mode; do
+    vsdd_dir "$DIR/r15-$change" "$VA" "$change"
+    H="$(hashes "$DIR/r15-$change")"
+    refused13 "stops: $change" 'does not match the published' "$DIR/r15-$change"
 done
 
 echo "=== R5: publish refuses every pack ==="
