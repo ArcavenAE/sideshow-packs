@@ -3,10 +3,12 @@
 #
 # Only the test pack and vsdd-factory 1.0.0-rc.25, from a run started by hand,
 # are signed for now. The hashes are compared again here, before anything is
-# signed. vsdd-factory must also hold the same content as the published archive.
+# signed. vsdd-factory must also hold the same content as the published archive;
+# compare-published.py names the two extra files it may hold.
 #
 # Environment: PACK, VERSION, EVENT, ACTOR, PACK_HASHES, COSIGN (default:
-# cosign). For vsdd-factory: PUBLISHED (a file), PUBLISHED_SHA256.
+# cosign). For vsdd-factory: PUBLISHED, PUBLISHED_EXEC, PUBLISHED_MANIFEST (files)
+# and the _SHA256 of each.
 set -euo pipefail
 
 die() { echo "[sign-pack] $*" >&2; exit 1; }
@@ -30,8 +32,13 @@ ARCHIVE="${archives[0]}"
 if [[ "${PACK}" == "vsdd-factory" ]]; then
     [[ -f "${PUBLISHED:-}" && -n "${PUBLISHED_SHA256:-}" ]] \
         || die "vsdd-factory needs the published archive and its hash"
+    [[ -f "${PUBLISHED_EXEC:-}" && -n "${PUBLISHED_EXEC_SHA256:-}" \
+        && -f "${PUBLISHED_MANIFEST:-}" && -n "${PUBLISHED_MANIFEST_SHA256:-}" ]] \
+        || die "vsdd-factory needs each published companion and its hash"
     python3 -I "$(dirname "${BASH_SOURCE[0]}")/compare-published.py" \
-        "${PUBLISHED}" "${PUBLISHED_SHA256}" "${ARCHIVE}"
+        "${PUBLISHED}" "${PUBLISHED_SHA256}" "${ARCHIVE}" "${PACK}-${VERSION}" \
+        "${PUBLISHED_EXEC}" "${PUBLISHED_EXEC_SHA256}" \
+        "${PUBLISHED_MANIFEST}" "${PUBLISHED_MANIFEST_SHA256}"
 fi
 
 "${COSIGN}" sign-blob --yes --bundle "${ARCHIVE}.bundle" "${ARCHIVE}"
