@@ -7,8 +7,8 @@ named sha256. Nothing is unpacked.
 
 <exec> and <manifest> are the exec-manifest.txt and file-manifest.csv published
 beside the archive. <checked> may also hold, under <top>, those two files that
-<published> lacks, each as a 0644 file: exec-manifest.txt equal to <exec>, and
-file-manifest.csv equal to <manifest> plus the one row for <exec>.
+<published> lacks, each as a 0644 file: exec-manifest.txt equal to <exec>, and,
+only beside it, file-manifest.csv equal to <manifest> plus the one row for <exec>.
 """
 
 import hashlib
@@ -74,6 +74,10 @@ def main(published, want_sha, checked, top, exec_path, exec_sha, manifest_path, 
         want, have = entries(published), entries(checked)
     except (tarfile.TarError, OSError, EOFError, zlib.error) as error:
         die("cannot compare: %s" % error)
+
+    # the manifest lists exec-manifest.txt, so it is no extra without that file
+    if top + "/exec-manifest.txt" not in have:
+        del allowed[top + "/file-manifest.csv"]
 
     differ = sorted(
         n for n in want.keys() | have.keys()
