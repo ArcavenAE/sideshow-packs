@@ -232,6 +232,11 @@ for damage in 'not json {' '{"signing": "signed"}' '{"signing": {"status": "sign
     check_eq "A5.$n damaged build meta: not carried over" "$says" "$(signed_status "${DIR}/ck-meta-$n")"
 done
 
+mkdir -p "${DIR}/good-testpack"
+VERSION=0.0.1 OUT_DIR="${DIR}/good-testpack" bash "${SD}/build-testpack.sh" > /dev/null 2>&1
+run_check testpack 0.0.1 "${DIR}/good-testpack" "${DIR}/ck-testpack"
+check_eq "A6 testpack: the written meta points at the signature bundle" "$says" "$(signed_status "${DIR}/ck-testpack")"
+
 echo "=== B: an unaltered vsdd-factory pack is accepted ==="
 run_check vsdd-factory "${VSDD_V}" "${DIR}/good-vsdd" "${DIR}/ck-vsdd"
 check_eq "B1 vsdd accepted" 0 "${rc}"

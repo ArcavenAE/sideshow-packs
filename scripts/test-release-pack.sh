@@ -212,10 +212,11 @@ for change in byte extra missing mode type renamed; do
     H="$(hashes "$DIR/r13-$change")"
     refused13 "content differs: $change" 'does not match the published' "$DIR/r13-$change"
 done
-for change in twice link; do
+for change in twice:'cannot compare' link:'not a plain file or folder'; do
+    why="${change#*:}" change="${change%%:*}"
     vsdd_dir "$DIR/r13-$change" "$VA" "$change"
     H="$(hashes "$DIR/r13-$change")"
-    refused13 "checked archive holds: $change" 'cannot compare' "$DIR/r13-$change"
+    refused13 "checked archive holds: $change" "$why" "$DIR/r13-$change"
 done
 
 H="$(hashes "$DIR/r13")"
@@ -291,6 +292,63 @@ for change in man-two-rows man-row-changed man-row-removed man-no-row man-added-
     vsdd_dir "$DIR/r15-$change" "$VA" "$change"
     H="$(hashes "$DIR/r15-$change")"
     refused13 "stops: $change" 'does not match the published' "$DIR/r15-$change"
+done
+
+echo "=== R16: the archive to be signed must also pass the unpack step ==="
+# reshape <archive> <form>: rewrite the tar stream; the listed content stays the same
+reshape() {
+    python3 -I - "$1" "$2" <<'PY'
+import gzip, sys, tarfile
+path, form = sys.argv[1], sys.argv[2]
+with open(path, "rb") as f:
+    data = bytearray(gzip.decompress(f.read()))
+with tarfile.open(path, "r:gz") as tar:
+    members = tar.getmembers()
+    end = tar.offset
+
+def block(name, type_, size):
+    m = tarfile.TarInfo(name)
+    m.type, m.size, m.mode = type_, size, 0o644
+    return m.tobuf(tarfile.USTAR_FORMAT)
+
+def padded(body):
+    return body + b"\0" * (-len(body) % 512)
+
+more = block("more", tarfile.REGTYPE, 1) + padded(b"x") + b"\0" * 1024
+tail = b""
+if form == "after-header":
+    unreadable = bytearray(block("unreadable", tarfile.REGTYPE, 0))
+    unreadable[148:154] = b"000000"
+    data[end:] = bytes(unreadable) + more
+elif form == "second-member":
+    tail = gzip.compress(more)
+elif form == "folder-size":
+    at = next(m for m in members if m.isdir()).offset
+    head = data[at:at + 512]
+    head[124:136] = b"%011o\0" % 512
+    head[148:156] = b" " * 8
+    head[148:156] = b"%06o\0 " % sum(head)
+    data[at:at + 512] = head
+elif form == "pax-size":
+    file = next(m for m in members if m.isreg())
+    rest = b" size=%d\n" % file.size
+    n = len(rest) + len(str(len(rest)))
+    body = b"%d%s" % (len(rest) + len(str(n)), rest)
+    data[file.offset:file.offset] = block("pax", tarfile.XHDTYPE, len(body)) + padded(body)
+with open(path, "wb") as f:
+    f.write(gzip.compress(bytes(data)) + tail)
+PY
+}
+for case in "after-header:after the last entry" "second-member:after the last entry" \
+    "folder-size:folder entry with a size" "pax-size:size given by a pax record"; do
+    form="${case%%:*}"
+    d="$DIR/r16-$form"
+    vsdd_dir "$d" "$VA" none
+    reshape "$d/$VA" "$form"
+    H="$(hashes "$d")"
+    if ! vsdd "$d" && grep -q "^\[unpack-pack\] .*${case#*:}" "$DIR/r13.out" && signed_nothing; then
+        ok "R16 $form refused, nothing signed"
+    else bad "R16 $form is not refused as: ${case#*:}" "$DIR/r13.out"; fi
 done
 
 echo "=== R5: publish refuses every pack ==="
