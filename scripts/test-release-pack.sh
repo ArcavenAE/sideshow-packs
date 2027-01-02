@@ -20,14 +20,20 @@ bad() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; [[ -f "${2:-}" ]] && sed 's/^/    /
 printf '#!/bin/sh\necho "$*" >> "%s/cosign-calls"\n' "$DIR" > "$DIR/cosign"
 chmod 755 "$DIR/cosign"
 
+# meta <dir> <file> <pack> <version> [commit]: the metadata fields signing reads;
+# JSON is also YAML, so one form serves both files
+meta() {
+    printf '{"pack": {"name": "%s", "version": "%s"}, "upstream": {"commit_sha": "%s"}}\n' \
+        "$3" "$4" "${5:-}" > "$1/$2"
+}
 fixture() { # dir: the five files a checked pack holds
     mkdir -p "$1"
     echo archive > "$1/testpack-0.0.1-arcaven.tar.gz"
-    echo provenance > "$1/provenance.json"
+    meta "$1" provenance.json testpack 0.0.1
     echo manifest > "$1/file-manifest.csv"
     echo exec > "$1/exec-manifest.txt"
     echo meta > "$1/install.meta.json"
-    echo metayaml > "$1/install.meta.yaml"
+    meta "$1" install.meta.yaml testpack 0.0.1
 }
 hashes() { bash "$SD/release-hashes.sh" record "$1" 2>"$DIR/record.err"; }
 
@@ -174,7 +180,18 @@ vsdd_dir() {
     fixture "$1"
     mv "$1/testpack-0.0.1-arcaven.tar.gz" "$1/$2"
     make_tar "$1/$2" "$3" 1000
+    meta "$1" provenance.json vsdd-factory "$VV" "$PIN"
+    meta "$1" install.meta.yaml vsdd-factory "$VV" "$PIN"
 }
+PIN="$(printf '%040d' 1)"
+# register <out> <commit>...: one entry for the version per commit
+register() {
+    local out="$1" c
+    shift
+    echo 'validated:' > "$out"
+    for c in "$@"; do printf '  - {min: %s, max: %s, upstream_commit: "%s"}\n' "$VV" "$VV" "$c" >> "$out"; done
+}
+register "$DIR/register.yaml" "$PIN"
 make_tar "$DIR/published.tar.gz" none 0
 SUM="$(sum_of "$DIR/published.tar.gz")"
 printf '755 run.sh\n' > "$DIR/pub-exec.txt"
@@ -189,7 +206,8 @@ vsdd() {
     shift
     sign "$d" "$DIR/r13.out" PACK=vsdd-factory VERSION="$VV" PUBLISHED="$DIR/published.tar.gz" PUBLISHED_SHA256="$SUM" \
         PUBLISHED_EXEC="$DIR/pub-exec.txt" PUBLISHED_EXEC_SHA256="$EXEC_SUM" \
-        PUBLISHED_MANIFEST="$DIR/pub-manifest.csv" PUBLISHED_MANIFEST_SHA256="$MAN_SUM" "$@"
+        PUBLISHED_MANIFEST="$DIR/pub-manifest.csv" PUBLISHED_MANIFEST_SHA256="$MAN_SUM" \
+        VSDD_REGISTER="$DIR/register.yaml" "$@"
 }
 
 vsdd_dir "$DIR/r13" "$VA" none
@@ -353,6 +371,52 @@ for case in "after-header:after the last entry" "second-member:after the last en
         ok "R16 $form refused, nothing signed"
     else bad "R16 $form is not refused as: ${case#*:}" "$DIR/r13.out"; fi
 done
+
+echo "=== R17: the signed metadata names this pack, this version and the pinned commit ==="
+OTHER="$(printf '%040d' 2)"
+for f in provenance.json install.meta.yaml; do
+    n=0
+    for case in "bmad $VV $PIN:does not name" "vsdd-factory 1.0.0-rc.24 $PIN:does not name" \
+        "vsdd-factory $VV $OTHER:pinned commit" "vsdd-factory $VV:pinned commit"; do
+        n=$((n + 1))
+        d="$DIR/r17-$f-$n"
+        vsdd_dir "$d" "$VA" none
+        read -r pack version commit <<<"${case%%:*}"
+        meta "$d" "$f" "$pack" "$version" "$commit"
+        H="$(hashes "$d")"
+        if ! vsdd "$d" && grep -q "^\[sign-pack\] $f .*${case#*:}" "$DIR/r13.out" && signed_nothing; then
+            ok "R17 $f naming '${case%%:*}' refused"
+        else bad "R17 $f naming '${case%%:*}' is not refused" "$DIR/r13.out"; fi
+    done
+    for case in "bmad 0.0.1" "testpack 0.0.2"; do
+        n=$((n + 1))
+        d="$DIR/r17-$f-$n"
+        fixture "$d"
+        read -r pack version <<<"$case"
+        meta "$d" "$f" "$pack" "$version"
+        H="$(hashes "$d")"
+        if ! sign "$d" "$DIR/r17.out" && grep -q "^\[sign-pack\] $f .*does not name" "$DIR/r17.out" && signed_nothing; then
+            ok "R17 testpack: $f naming '$case' refused"
+        else bad "R17 testpack: $f naming '$case' is not refused" "$DIR/r17.out"; fi
+    done
+done
+vsdd_dir "$DIR/r17-pin" "$VA" none
+H="$(hashes "$DIR/r17-pin")"
+register "$DIR/register-none.yaml"
+register "$DIR/register-two.yaml" "$PIN" "$PIN"
+register "$DIR/register-short.yaml" abc1234
+for r in none two short; do
+    refused13 "a register with $r pinned commit is refused" 'no one pinned commit' "$DIR/r17-pin" \
+        VSDD_REGISTER="$DIR/register-$r.yaml"
+done
+# the committed register, with its rc.25 commit written out here
+for f in provenance.json install.meta.yaml; do
+    meta "$DIR/r17-pin" "$f" vsdd-factory "$VV" 51023185658350afaacaa931a175103d915d14ba
+done
+H="$(hashes "$DIR/r17-pin")"
+if vsdd "$DIR/r17-pin" VSDD_REGISTER= && [[ "$(grep -c . "$DIR/cosign-calls")" == 3 ]]; then
+    ok "R17 the committed register's rc.25 commit is signed"
+else bad "R17 the committed register's commit" "$DIR/r13.out"; fi
 
 echo "=== R5: publish refuses every pack ==="
 fixture "$DIR/r5"
